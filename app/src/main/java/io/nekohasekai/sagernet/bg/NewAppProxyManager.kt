@@ -22,9 +22,7 @@ import io.nekohasekai.sagernet.ktx.Logs
 import io.nekohasekai.sagernet.ktx.runOnIoDispatcher
 import io.nekohasekai.sagernet.ui.AppManagerActivity
 import io.nekohasekai.sagernet.ui.NewAppConfirmActivity
-import io.nekohasekai.sagernet.utils.AppRegion
 import io.nekohasekai.sagernet.utils.AppRegionClassifier
-import io.nekohasekai.sagernet.utils.ClassificationReason
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.atomic.AtomicLong
@@ -47,7 +45,6 @@ object NewAppProxyManager {
     const val EXTRA_PACKAGE_NAME = "package_name"
     const val EXTRA_NOTIFICATION_ID = "notification_id"
     const val EXTRA_BYPASS_MODE = "bypass_mode"
-    const val EXTRA_REASON_TEXT = "reason_text"
 
     private const val SYNC_DEBOUNCE_MS = 3_000L
     private val lastSyncMs = AtomicLong(0L)
@@ -191,7 +188,6 @@ object NewAppProxyManager {
             if (!AppRegionClassifier.shouldTriggerForMode(result.region, bypassMode)) return
 
             val appLabel = loadAppLabel(context, packageName)
-            val reasonText = reasonLabel(context, result.reason)
             val notificationId = notificationIdForPackage(packageName)
 
             when (mode) {
@@ -205,7 +201,6 @@ object NewAppProxyManager {
                         packageName = packageName,
                         appLabel = appLabel,
                         bypassMode = bypassMode,
-                        reasonText = reasonText,
                     )
                 }
 
@@ -216,7 +211,6 @@ object NewAppProxyManager {
                         packageName = packageName,
                         appLabel = appLabel,
                         bypassMode = bypassMode,
-                        reasonText = reasonText,
                     )
                 }
             }
@@ -255,7 +249,6 @@ object NewAppProxyManager {
         packageName: String,
         appLabel: String,
         bypassMode: Boolean,
-        reasonText: String,
     ) {
         if (!canPostNotifications(context)) return
         ensureNotificationChannels(context)
@@ -266,9 +259,9 @@ object NewAppProxyManager {
             context.getString(R.string.new_app_detected_overseas_title, appLabel)
         }
         val body = if (bypassMode) {
-            context.getString(R.string.new_app_detected_bypass_body, appLabel, reasonText)
+            context.getString(R.string.new_app_detected_bypass_body, appLabel)
         } else {
-            context.getString(R.string.new_app_detected_proxy_body, appLabel, reasonText)
+            context.getString(R.string.new_app_detected_proxy_body, appLabel)
         }
 
         val builder = NotificationCompat.Builder(context, CHANNEL_ASK)
@@ -287,7 +280,6 @@ object NewAppProxyManager {
                     packageName = packageName,
                     notificationId = notificationId,
                     bypassMode = bypassMode,
-                    reasonText = reasonText,
                 )
             )
             .addAction(
@@ -328,7 +320,6 @@ object NewAppProxyManager {
         packageName: String,
         appLabel: String,
         bypassMode: Boolean,
-        reasonText: String,
     ) {
         if (!canPostNotifications(context)) return
         ensureNotificationChannels(context)
@@ -338,7 +329,7 @@ object NewAppProxyManager {
         } else {
             context.getString(R.string.new_app_auto_added_proxy_title, appLabel)
         }
-        val body = context.getString(R.string.new_app_auto_added_body, reasonText)
+        val body = context.getString(R.string.new_app_auto_added_body)
 
         val builder = NotificationCompat.Builder(context, CHANNEL_INFO)
             .setSmallIcon(R.drawable.ic_service_active)
@@ -361,14 +352,12 @@ object NewAppProxyManager {
         packageName: String,
         notificationId: Int,
         bypassMode: Boolean,
-        reasonText: String,
     ): PendingIntent {
         val intent = Intent(context, NewAppConfirmActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra(EXTRA_PACKAGE_NAME, packageName)
             putExtra(EXTRA_NOTIFICATION_ID, notificationId)
             putExtra(EXTRA_BYPASS_MODE, bypassMode)
-            putExtra(EXTRA_REASON_TEXT, reasonText)
         }
         val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
@@ -416,16 +405,5 @@ object NewAppProxyManager {
             val pm = context.packageManager
             pm.getApplicationLabel(pm.getApplicationInfo(packageName, 0)).toString()
         }.getOrDefault(packageName)
-    }
-
-    private fun reasonLabel(context: Context, reason: ClassificationReason): String {
-        return when (reason) {
-            ClassificationReason.OVERSEAS_RULE -> context.getString(R.string.new_app_reason_overseas_rule)
-            ClassificationReason.CHINA_RULE -> context.getString(R.string.new_app_reason_china_rule)
-            ClassificationReason.CHINA_SDK -> context.getString(R.string.new_app_reason_china_sdk)
-            ClassificationReason.OVERSEAS_STORE -> context.getString(R.string.new_app_reason_overseas_store)
-            ClassificationReason.CHINA_STORE -> context.getString(R.string.new_app_reason_china_store)
-            ClassificationReason.UNKNOWN -> context.getString(R.string.new_app_reason_unknown)
-        }
     }
 }

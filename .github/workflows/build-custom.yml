@@ -23,7 +23,7 @@ jobs:
         with:
           path: |
             app/libs/libcore.aar
-          key: ${{ hashFiles('.github/workflows/build-custom.yml', 'golang_status', 'libcore_status') }}
+          key: libcore-go125-${{ hashFiles('golang_status', 'libcore_status') }}
       - name: Install Golang
         if: steps.cache.outputs.cache-hit != 'true'
         uses: actions/setup-go@v5
@@ -55,7 +55,7 @@ jobs:
         with:
           path: |
             app/libs/libcore.aar
-          key: ${{ hashFiles('.github/workflows/build-custom.yml', 'golang_status', 'libcore_status') }}
+          key: libcore-go125-${{ hashFiles('golang_status', 'libcore_status') }}
       - name: Gradle cache
         uses: actions/cache@v4
         with:
@@ -86,15 +86,16 @@ jobs:
         run: ./gradlew app:assembleOssRelease --stacktrace
       - name: Verify arm64-v8a APK
         run: |
+          VER=$(grep '^VERSION_NAME=' nb4a.properties | cut -d= -f2 | tr -d '\r')
           APK=$(find app/build/outputs/apk -name '*arm64-v8a*.apk' | head -n 1)
-          echo "Found APK: $APK"
+          echo "Found APK: $APK (version $VER)"
           test -s "$APK"
           unzip -l "$APK" | grep "lib/arm64-v8a/libgojni.so"
           "${ANDROID_HOME}/build-tools/35.0.1/apksigner" verify --verbose "$APK"
           mkdir -p dist
-          cp "$APK" dist/NekoBox-1.4.2-AutoDetect-arm64-v8a.apk
+          cp "$APK" "dist/NekoBox-${VER}-AutoDetect-arm64-v8a.apk"
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: NekoBox-AutoDetect-arm64-v8a
-          path: dist/NekoBox-1.4.2-AutoDetect-arm64-v8a.apk
+          path: dist/*.apk

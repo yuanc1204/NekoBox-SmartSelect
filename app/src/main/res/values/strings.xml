@@ -587,11 +587,11 @@
     <string name="new_app_detect_info_channel">New app auto-routing results</string>
     <string name="new_app_detected_overseas_title">New overseas app: %s</string>
     <string name="new_app_detected_china_title">New China app: %s</string>
-    <string name="new_app_detected_proxy_body">Add %1$s to proxy list? (%2$s)</string>
-    <string name="new_app_detected_bypass_body">Add %1$s to bypass list? (%2$s)</string>
+    <string name="new_app_detected_proxy_body">Add %s to proxy list?</string>
+    <string name="new_app_detected_bypass_body">Add %s to bypass list?</string>
     <string name="new_app_auto_added_proxy_title">Added %s to proxy list</string>
     <string name="new_app_auto_added_bypass_title">Added %s to bypass list</string>
-    <string name="new_app_auto_added_body">Reason: %s</string>
+    <string name="new_app_auto_added_body">Applied. Tap Undo to revert or change in Settings</string>
     <string name="new_app_action_approve">Add</string>
     <string name="new_app_action_approve_auto">Auto (No ask)</string>
     <string name="new_app_action_disable">Don\'t ask</string>
@@ -600,14 +600,8 @@
     <string name="new_app_toast_added_and_auto">Added %s. Future apps will auto-apply</string>
     <string name="new_app_toast_disabled">New app detection turned off (change in Settings)</string>
     <string name="new_app_toast_reverted">Removed %s from per-app list</string>
-    <string name="new_app_reason_overseas_rule">Matched overseas app list</string>
-    <string name="new_app_reason_china_rule">Matched China app list</string>
-    <string name="new_app_reason_china_sdk">Detected China SDK</string>
-    <string name="new_app_reason_overseas_store">Installed from overseas store</string>
-    <string name="new_app_reason_china_store">Installed from China app store</string>
-    <string name="new_app_reason_unknown">Unknown source</string>
     <string name="new_app_action_ignore">Ignore</string>
-    <string name="new_app_dialog_message_proxy">Package: %1$s\nReason: %2$s\n\nAdd %3$s to proxy list?</string>
-    <string name="new_app_dialog_message_bypass">Package: %1$s\nReason: %2$s\n\nAdd %3$s to bypass list?</string>
+    <string name="new_app_dialog_message_proxy">Add %s to proxy list?</string>
+    <string name="new_app_dialog_message_bypass">Add %s to bypass list?</string>
     <string name="new_app_dialog_auto_checkbox">Auto-apply future new apps without asking (changeable in Settings)</string>
 </resources>

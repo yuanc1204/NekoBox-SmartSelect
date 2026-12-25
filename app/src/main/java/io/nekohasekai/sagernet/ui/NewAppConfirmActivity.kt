@@ -28,7 +28,6 @@ class NewAppConfirmActivity : ThemedActivity() {
         }
         val notificationId = intent.getIntExtra(NewAppProxyManager.EXTRA_NOTIFICATION_ID, 0)
         val bypassMode = intent.getBooleanExtra(NewAppProxyManager.EXTRA_BYPASS_MODE, DataStore.bypass)
-        val reasonText = intent.getStringExtra(NewAppProxyManager.EXTRA_REASON_TEXT).orEmpty()
         val appLabel = resolveLabel(packageName)
 
         val title = if (bypassMode) {
@@ -37,9 +36,9 @@ class NewAppConfirmActivity : ThemedActivity() {
             getString(R.string.new_app_detected_overseas_title, appLabel)
         }
         val message = if (bypassMode) {
-            getString(R.string.new_app_dialog_message_bypass, packageName, reasonText, appLabel)
+            getString(R.string.new_app_dialog_message_bypass, appLabel)
         } else {
-            getString(R.string.new_app_dialog_message_proxy, packageName, reasonText, appLabel)
+            getString(R.string.new_app_dialog_message_proxy, appLabel)
         }
 
         val density = resources.displayMetrics.density
