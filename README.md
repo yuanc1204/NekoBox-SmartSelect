@@ -4,18 +4,25 @@
 
 基于 [MatsuriDayo/NekoBoxForAndroid](https://github.com/MatsuriDayo/NekoBoxForAndroid) v1.4.2 的个人定制版。包名为 `moe.nb4a.autodetect`，可与官方版共存。
 
-## 手动选择需要代理的应用
+## 新增的自动勾选规则
 
-1. 打开 **设置 → 路由设置 → 分应用代理**，选择代理或绕过模式。
-2. 点击 **自动选择需要代理的应用** 并确认。每次都会重新读取已安装应用，并用本次结果替换原有勾选。搜索条件和系统应用的显示开关只影响列表显示。
-3. 检查结果，手动补选或取消个别应用。如果 VPN 正在运行，返回主界面后点击 **应用**，或重新连接 VPN。
+相比上游 v1.4.2，[内置代理名单](app/src/main/assets/proxy_packagename.txt)新增了 **27 个 Android 包名**。下表列出部分常用服务，方便按域名查找对应的应用。
 
-代理模式会勾选需要代理的应用，绕过模式会勾选其余应用。共用同一 UID 的应用统一处理。
+| 服务 | 常用域名 | 自动勾选的 Android 包名 |
+| --- | --- | --- |
+| Claude | [claude.ai](https://claude.ai/) | `com.anthropic.claude`、`com.anthropic.claude.beta` |
+| Gemini | [gemini.google.com](https://gemini.google.com/) | `com.google.android.apps.bard` |
+| Perplexity | [perplexity.ai](https://www.perplexity.ai/) | `ai.perplexity.app.android` |
+| Poe | [poe.com](https://poe.com/) | `com.poe.android` |
+| Notion | [notion.com](https://www.notion.com/) | `notion.id` |
+| Obsidian | [obsidian.md](https://obsidian.md/) | `md.obsidian` |
+| Bluesky | [bsky.app](https://bsky.app/) | `xyz.blueskyweb.app` |
+| Signal | [signal.org](https://signal.org/) | `org.thoughtcrime.securesms` |
+| Canva | [canva.com](https://www.canva.com/) | `com.canva.editor` |
 
-匹配依据包括[内置名单](app/src/main/assets/proxy_packagename.txt)、包名前缀和安装来源，涵盖 Google Play、Google 服务、Grok、ChatGPT 和 Claude 等。未命中明确规则且来自 Google Play 的普通应用按海外应用处理，部分国内应用可能需要手动调整。通过 APK 安装且未命中名单或包名前缀的应用可能需要手动补选。
+另有 [21 条包名前缀规则](app/src/main/java/io/nekohasekai/sagernet/utils/AppRegionClassifier.kt)，可匹配 `com.google.android.apps.*`、`com.openai.*`、`org.telegram.*`、`com.github.*` 等系列应用。
 
-安装、更新或卸载应用时不会自动修改分应用名单，也不会发出询问通知。安装新应用后可再次点击按钮。
-
+> 域名仅供对照。分应用代理勾选的是 Android 应用，浏览器访问上述网站时仍遵循浏览器自身的代理设置和路由规则。
 
 ## 从官方原版导入数据
 
