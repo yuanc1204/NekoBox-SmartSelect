@@ -29,10 +29,17 @@ import java.util.concurrent.atomic.AtomicLong
 
 object NewAppProxyManager {
 
-    const val MODE_POPUP = "popup"
     const val MODE_ASK = "ask"
     const val MODE_AUTO = "auto"
     const val MODE_OFF = "off"
+
+    fun normalizedMode(raw: String?): String {
+        return when (raw) {
+            MODE_AUTO -> MODE_AUTO
+            MODE_OFF -> MODE_OFF
+            else -> MODE_ASK
+        }
+    }
 
     const val CHANNEL_ASK = "new-app-detect-v2"
     const val CHANNEL_INFO = "new-app-detect-info"
@@ -94,7 +101,7 @@ object NewAppProxyManager {
             }
         }
         val filter = IntentFilter().apply {
-            priority = IntentFilter.SYSTEM_HIGH_PRIORITY
+            priority = IntentFilter.SYSTEM_HIGH_PRIORITY - 1
             addAction(Intent.ACTION_PACKAGE_ADDED)
             addAction(Intent.ACTION_PACKAGE_REMOVED)
             addDataScheme("package")
@@ -125,8 +132,15 @@ object NewAppProxyManager {
                 }
                 val known = AppRegionClassifier.parsePackageSet(rawKnown)
                 val added = installed.filter { it !in known }
+                var changed = false
+                if (installed.size >= 5) {
+                    changed = known.retainAll(installed)
+                }
                 if (added.isNotEmpty()) {
                     known.addAll(added)
+                    changed = true
+                }
+                if (changed) {
                     DataStore.newAppKnownPackages = known.joinToString("\n")
                 }
                 added
@@ -143,6 +157,7 @@ object NewAppProxyManager {
             val rawKnown = DataStore.newAppKnownPackages
             val known = AppRegionClassifier.parsePackageSet(rawKnown)
             if (packageName in known) {
+                Logs.d("[NewAppDetect] Skip $packageName: already in known snapshot")
                 false
             } else {
                 known.add(packageName)
@@ -159,10 +174,16 @@ object NewAppProxyManager {
         if (packageName.isBlank()) return
         stateMutex.withLock {
             val rawKnown = DataStore.newAppKnownPackages
-            if (rawKnown.isBlank()) return@withLock
-            val known = AppRegionClassifier.parsePackageSet(rawKnown)
-            if (known.remove(packageName)) {
-                DataStore.newAppKnownPackages = known.joinToString("\n")
+            if (rawKnown.isNotBlank()) {
+                val known = AppRegionClassifier.parsePackageSet(rawKnown)
+                if (known.remove(packageName)) {
+                    DataStore.newAppKnownPackages = known.joinToString("\n")
+                }
+            }
+            if (AppRegionClassifier.containsPackageInIndividual(DataStore.individual, packageName)) {
+                DataStore.individual =
+                    AppRegionClassifier.removePackageFromIndividual(DataStore.individual, packageName)
+                Logs.d("[NewAppDetect] Cleaned removed package $packageName from individual")
             }
         }
     }
@@ -183,19 +204,38 @@ object NewAppProxyManager {
 
     private fun evaluateAndNotify(context: Context, packageName: String) {
         try {
-            if (!DataStore.proxyApps) return
-            val mode = DataStore.newAppDetectMode
-            if (mode == MODE_OFF) return
+            if (!DataStore.proxyApps) {
+                Logs.d("[NewAppDetect] Skip $packageName: proxyApps is off")
+                return
+            }
+            val mode = normalizedMode(DataStore.newAppDetectMode)
+            if (mode == MODE_OFF) {
+                Logs.d("[NewAppDetect] Skip $packageName: mode is off")
+                return
+            }
             if (AppRegionClassifier.containsPackageInIndividual(DataStore.individual, packageName)) {
+                Logs.d("[NewAppDetect] Skip $packageName: already in individual")
                 return
             }
 
-            val result = AppRegionClassifier.classifyInstalledApp(context, packageName) ?: return
+            val result = AppRegionClassifier.classifyInstalledApp(context, packageName)
+            if (result == null) {
+                Logs.d("[NewAppDetect] Skip $packageName: filtered out (no INTERNET or system non-launcher)")
+                return
+            }
             val bypassMode = DataStore.bypass
-            if (!AppRegionClassifier.shouldTriggerForMode(result.region, bypassMode)) return
+            if (!AppRegionClassifier.shouldTriggerForMode(result.region, bypassMode)) {
+                Logs.d(
+                    "[NewAppDetect] Skip $packageName: region=${result.region} (${result.reason}), bypassMode=$bypassMode"
+                )
+                return
+            }
 
             val appLabel = loadAppLabel(context, packageName)
             val notificationId = notificationIdForPackage(packageName)
+            Logs.d(
+                "[NewAppDetect] Trigger $packageName ($appLabel): region=${result.region} (${result.reason}), mode=$mode"
+            )
 
             when (mode) {
                 MODE_AUTO -> {
@@ -207,22 +247,6 @@ object NewAppProxyManager {
                         notificationId = notificationId,
                         packageName = packageName,
                         appLabel = appLabel,
-                        bypassMode = bypassMode,
-                    )
-                }
-
-                MODE_POPUP -> {
-                    postAskNotification(
-                        context = context,
-                        notificationId = notificationId,
-                        packageName = packageName,
-                        appLabel = appLabel,
-                        bypassMode = bypassMode,
-                    )
-                    launchConfirmDialog(
-                        context = context,
-                        packageName = packageName,
-                        notificationId = notificationId,
                         bypassMode = bypassMode,
                     )
                 }
@@ -273,7 +297,10 @@ object NewAppProxyManager {
         appLabel: String,
         bypassMode: Boolean,
     ) {
-        if (!canPostNotifications(context)) return
+        if (!canPostNotifications(context)) {
+            Logs.d("[NewAppDetect] Skip ask notification for $packageName: notifications disabled")
+            return
+        }
         ensureNotificationChannels(context)
 
         val title = if (bypassMode) {
@@ -344,7 +371,10 @@ object NewAppProxyManager {
         appLabel: String,
         bypassMode: Boolean,
     ) {
-        if (!canPostNotifications(context)) return
+        if (!canPostNotifications(context)) {
+            Logs.d("[NewAppDetect] Skip ask notification for $packageName: notifications disabled")
+            return
+        }
         ensureNotificationChannels(context)
 
         val title = if (bypassMode) {
@@ -370,42 +400,18 @@ object NewAppProxyManager {
         NotificationManagerCompat.from(context).notify(notificationId, builder.build())
     }
 
-    private fun buildConfirmDialogIntent(
-        context: Context,
-        packageName: String,
-        notificationId: Int,
-        bypassMode: Boolean,
-    ): Intent {
-        return Intent(context, NewAppConfirmActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            putExtra(EXTRA_PACKAGE_NAME, packageName)
-            putExtra(EXTRA_NOTIFICATION_ID, notificationId)
-            putExtra(EXTRA_BYPASS_MODE, bypassMode)
-        }
-    }
-
-    private fun launchConfirmDialog(
-        context: Context,
-        packageName: String,
-        notificationId: Int,
-        bypassMode: Boolean,
-    ) {
-        runCatching {
-            context.startActivity(
-                buildConfirmDialogIntent(context, packageName, notificationId, bypassMode)
-            )
-        }.onFailure {
-            Logs.w(it)
-        }
-    }
-
     private fun createConfirmDialogIntent(
         context: Context,
         packageName: String,
         notificationId: Int,
         bypassMode: Boolean,
     ): PendingIntent {
-        val intent = buildConfirmDialogIntent(context, packageName, notificationId, bypassMode)
+        val intent = Intent(context, NewAppConfirmActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_PACKAGE_NAME, packageName)
+            putExtra(EXTRA_NOTIFICATION_ID, notificationId)
+            putExtra(EXTRA_BYPASS_MODE, bypassMode)
+        }
         val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         } else {

@@ -89,6 +89,30 @@ class AppRegionClassifierTest {
     }
 
     @Test
+    fun classifiesUnknownAppWithPlayInitiatorBehindSystemInstallerAsOverseas() {
+        val result = AppRegionClassifier.classify(
+            AppSignalInput(
+                packageName = "com.example.newai",
+                installerPackage = "com.miui.packageinstaller",
+                hasChinaSdk = false,
+                installerCandidates = listOf("com.miui.packageinstaller", "com.android.vending"),
+            )
+        )
+        assertEquals(AppRegion.OVERSEAS, result.region)
+        assertEquals(ClassificationReason.OVERSEAS_STORE, result.reason)
+    }
+
+    @Test
+    fun chinaSdkEntryMarkersAvoidCommonFalsePositives() {
+        assertFalse(AppRegionClassifier.matchesChinaSdkEntry("assets/heatmap.json"))
+        assertFalse(AppRegionClassifier.matchesChinaSdkEntry("lib/arm64-v8a/libttf.so"))
+        assertFalse(AppRegionClassifier.matchesChinaSdkEntry("assets/widgetui/theme.json"))
+        assertFalse(AppRegionClassifier.matchesChinaSdkEntry("assets/payments/alipay_icon.png"))
+        assertTrue(AppRegionClassifier.matchesChinaSdkEntry("lib/arm64-v8a/libamapv304.so"))
+        assertTrue(AppRegionClassifier.matchesChinaSdkEntry("com/umeng/analytics/MobclickAgent.class"))
+    }
+
+    @Test
     fun classifiesUnknownAppFromXiaomiMarketAsChina() {
         val result = AppRegionClassifier.classify(
             AppSignalInput(

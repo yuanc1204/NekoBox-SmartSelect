@@ -12,6 +12,7 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import io.nekohasekai.sagernet.Key
 import io.nekohasekai.sagernet.R
 import io.nekohasekai.sagernet.SagerNet
+import io.nekohasekai.sagernet.bg.NewAppProxyManager
 import io.nekohasekai.sagernet.database.DataStore
 import io.nekohasekai.sagernet.database.preference.EditTextPreferenceModifiers
 import io.nekohasekai.sagernet.ktx.*
@@ -179,7 +180,11 @@ class SettingsPreferenceFragment : PreferenceFragmentCompat() {
             isProxyApps.isChecked = DataStore.proxyApps
         }
         if (::newAppDetectMode.isInitialized) {
-            newAppDetectMode.value = DataStore.newAppDetectMode
+            val normalized = NewAppProxyManager.normalizedMode(DataStore.newAppDetectMode)
+            if (DataStore.newAppDetectMode != normalized) {
+                DataStore.newAppDetectMode = normalized
+            }
+            newAppDetectMode.value = normalized
         }
         if (::globalCustomConfig.isInitialized) {
             globalCustomConfig.notifyChanged()

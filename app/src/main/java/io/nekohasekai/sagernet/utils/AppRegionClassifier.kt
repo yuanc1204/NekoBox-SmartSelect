@@ -28,6 +28,7 @@ data class AppSignalInput(
     val installerPackage: String?,
     val hasChinaSdk: Boolean,
     val assetOverseasPackages: Set<String> = emptySet(),
+    val installerCandidates: List<String> = emptyList(),
 )
 
 data class ClassificationResult(
@@ -187,6 +188,7 @@ object AppRegionClassifier {
         "com.android.vending",
         "com.aurora.store",
         "org.fdroid.fdroid",
+        "com.apkpure.aegon",
     )
 
     private val CHINA_STORES = setOf(
@@ -204,23 +206,37 @@ object AppRegionClassifier {
     )
 
     private val CHINA_SDK_ENTRY_MARKERS = listOf(
-        "umeng",
-        "alipay",
-        "tencent/mm/opensdk",
-        "openadsdk",
-        "jpush",
-        "igexin",
-        "getui",
-        "amap",
-        "baidumap",
-        "libwechat",
-        "libbaidumap",
-        "libamap",
-        "libjcore",
-        "libtbs",
-        "libtt",
-        "libpangolin",
+        "lib/arm64-v8a/libwechat",
+        "lib/armeabi-v7a/libwechat",
+        "lib/arm64-v8a/libamap",
+        "lib/armeabi-v7a/libamap",
+        "lib/arm64-v8a/libbaidumap",
+        "lib/armeabi-v7a/libbaidumap",
+        "lib/arm64-v8a/libjcore",
+        "lib/armeabi-v7a/libjcore",
+        "lib/arm64-v8a/libtbs",
+        "lib/armeabi-v7a/libtbs",
+        "lib/arm64-v8a/libpangolin",
+        "lib/armeabi-v7a/libpangolin",
+        "lib/arm64-v8a/libumeng",
+        "lib/armeabi-v7a/libumeng",
+        "lib/arm64-v8a/libgetui",
+        "lib/armeabi-v7a/libgetui",
+        "com/umeng/",
+        "com/alipay/sdk/",
+        "com/tencent/mm/opensdk/",
+        "com/bytedance/sdk/openadsdk/",
+        "cn/jpush/",
+        "com/igexin/",
+        "com/amap/api/",
+        "com/baidu/location/",
     )
+
+    fun matchesChinaSdkEntry(rawEntryName: String): Boolean {
+        if (rawEntryName.startsWith("res/")) return false
+        val name = rawEntryName.lowercase()
+        return CHINA_SDK_ENTRY_MARKERS.any { name.contains(it) }
+    }
 
     @Volatile
     private var cachedAssetOverseasPackages: Set<String>? = null
@@ -254,14 +270,15 @@ object AppRegionClassifier {
         if (input.hasChinaSdk) {
             return ClassificationResult(AppRegion.CHINA, ClassificationReason.CHINA_SDK)
         }
-        val installer = input.installerPackage
-        if (!installer.isNullOrBlank()) {
-            if (installer in OVERSEAS_STORES) {
-                return ClassificationResult(AppRegion.OVERSEAS, ClassificationReason.OVERSEAS_STORE)
-            }
-            if (installer in CHINA_STORES) {
-                return ClassificationResult(AppRegion.CHINA, ClassificationReason.CHINA_STORE)
-            }
+        val installers = buildList {
+            input.installerPackage?.takeIf { it.isNotBlank() }?.let { add(it) }
+            input.installerCandidates.forEach { if (it.isNotBlank()) add(it) }
+        }
+        if (installers.any { it in OVERSEAS_STORES }) {
+            return ClassificationResult(AppRegion.OVERSEAS, ClassificationReason.OVERSEAS_STORE)
+        }
+        if (installers.any { it in CHINA_STORES }) {
+            return ClassificationResult(AppRegion.CHINA, ClassificationReason.CHINA_STORE)
         }
         return ClassificationResult(AppRegion.UNKNOWN, ClassificationReason.UNKNOWN)
     }
@@ -352,8 +369,8 @@ object AppRegionClassifier {
             return ClassificationResult(AppRegion.CHINA, ClassificationReason.CHINA_RULE)
         }
 
-        val installer = getInstallerPackage(pm, packageName)
-        if (!installer.isNullOrBlank() && installer in CHINA_STORES) {
+        val installers = getInstallerPackages(pm, packageName)
+        if (installers.none { it in OVERSEAS_STORES } && installers.any { it in CHINA_STORES }) {
             return ClassificationResult(AppRegion.CHINA, ClassificationReason.CHINA_STORE)
         }
 
@@ -361,22 +378,28 @@ object AppRegionClassifier {
         return classify(
             AppSignalInput(
                 packageName = packageName,
-                installerPackage = installer,
+                installerPackage = installers.firstOrNull(),
                 hasChinaSdk = hasChinaSdk,
                 assetOverseasPackages = assetPackages,
+                installerCandidates = installers,
             )
         )
     }
 
-    private fun getInstallerPackage(pm: PackageManager, packageName: String): String? {
+    private fun getInstallerPackages(pm: PackageManager, packageName: String): List<String> {
         return runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                pm.getInstallSourceInfo(packageName).installingPackageName
+                val info = pm.getInstallSourceInfo(packageName)
+                listOfNotNull(
+                    info.installingPackageName,
+                    info.initiatingPackageName,
+                    info.originatingPackageName,
+                ).filter { it.isNotBlank() }.distinct()
             } else {
                 @Suppress("DEPRECATION")
-                pm.getInstallerPackageName(packageName)
+                listOfNotNull(pm.getInstallerPackageName(packageName)).filter { it.isNotBlank() }
             }
-        }.getOrNull()
+        }.getOrDefault(emptyList())
     }
 
     private fun scanApkForChinaSdk(appInfo: ApplicationInfo): Boolean {
@@ -389,9 +412,7 @@ object AppRegionClassifier {
                     val entries = zip.entries()
                     while (entries.hasMoreElements()) {
                         val rawName = entries.nextElement().name
-                        if (rawName.startsWith("res/")) continue
-                        val name = rawName.lowercase()
-                        if (CHINA_SDK_ENTRY_MARKERS.any { name.contains(it) }) {
+                        if (matchesChinaSdkEntry(rawName)) {
                             return@use true
                         }
                     }
