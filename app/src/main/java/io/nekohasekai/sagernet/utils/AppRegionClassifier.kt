@@ -352,8 +352,12 @@ object AppRegionClassifier {
             return ClassificationResult(AppRegion.CHINA, ClassificationReason.CHINA_RULE)
         }
 
-        val hasChinaSdk = scanApkForChinaSdk(appInfo)
         val installer = getInstallerPackage(pm, packageName)
+        if (!installer.isNullOrBlank() && installer in CHINA_STORES) {
+            return ClassificationResult(AppRegion.CHINA, ClassificationReason.CHINA_STORE)
+        }
+
+        val hasChinaSdk = scanApkForChinaSdk(appInfo)
         return classify(
             AppSignalInput(
                 packageName = packageName,
@@ -384,7 +388,9 @@ object AppRegionClassifier {
                 ZipFile(path).use { zip ->
                     val entries = zip.entries()
                     while (entries.hasMoreElements()) {
-                        val name = entries.nextElement().name.lowercase()
+                        val rawName = entries.nextElement().name
+                        if (rawName.startsWith("res/")) continue
+                        val name = rawName.lowercase()
                         if (CHINA_SDK_ENTRY_MARKERS.any { name.contains(it) }) {
                             return@use true
                         }

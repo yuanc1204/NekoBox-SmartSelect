@@ -29,6 +29,7 @@ import java.util.concurrent.atomic.AtomicLong
 
 object NewAppProxyManager {
 
+    const val MODE_POPUP = "popup"
     const val MODE_ASK = "ask"
     const val MODE_AUTO = "auto"
     const val MODE_OFF = "off"
@@ -93,11 +94,16 @@ object NewAppProxyManager {
             }
         }
         val filter = IntentFilter().apply {
+            priority = IntentFilter.SYSTEM_HIGH_PRIORITY
             addAction(Intent.ACTION_PACKAGE_ADDED)
             addAction(Intent.ACTION_PACKAGE_REMOVED)
             addDataScheme("package")
         }
         ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_EXPORTED)
+        val appCtx = context.applicationContext
+        runOnIoDispatcher {
+            AppRegionClassifier.loadAssetOverseasPackages(appCtx)
+        }
         return receiver
     }
 
@@ -109,8 +115,9 @@ object NewAppProxyManager {
 
         val appCtx = context.applicationContext
         runOnIoDispatcher {
+            AppRegionClassifier.loadAssetOverseasPackages(appCtx)
+            val installed = queryInternetPackages(appCtx)
             val newPackages = stateMutex.withLock {
-                val installed = queryInternetPackages(appCtx)
                 val rawKnown = DataStore.newAppKnownPackages
                 if (rawKnown.isBlank()) {
                     DataStore.newAppKnownPackages = installed.joinToString("\n")
@@ -200,6 +207,22 @@ object NewAppProxyManager {
                         notificationId = notificationId,
                         packageName = packageName,
                         appLabel = appLabel,
+                        bypassMode = bypassMode,
+                    )
+                }
+
+                MODE_POPUP -> {
+                    postAskNotification(
+                        context = context,
+                        notificationId = notificationId,
+                        packageName = packageName,
+                        appLabel = appLabel,
+                        bypassMode = bypassMode,
+                    )
+                    launchConfirmDialog(
+                        context = context,
+                        packageName = packageName,
+                        notificationId = notificationId,
                         bypassMode = bypassMode,
                     )
                 }
@@ -347,18 +370,42 @@ object NewAppProxyManager {
         NotificationManagerCompat.from(context).notify(notificationId, builder.build())
     }
 
+    private fun buildConfirmDialogIntent(
+        context: Context,
+        packageName: String,
+        notificationId: Int,
+        bypassMode: Boolean,
+    ): Intent {
+        return Intent(context, NewAppConfirmActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_PACKAGE_NAME, packageName)
+            putExtra(EXTRA_NOTIFICATION_ID, notificationId)
+            putExtra(EXTRA_BYPASS_MODE, bypassMode)
+        }
+    }
+
+    private fun launchConfirmDialog(
+        context: Context,
+        packageName: String,
+        notificationId: Int,
+        bypassMode: Boolean,
+    ) {
+        runCatching {
+            context.startActivity(
+                buildConfirmDialogIntent(context, packageName, notificationId, bypassMode)
+            )
+        }.onFailure {
+            Logs.w(it)
+        }
+    }
+
     private fun createConfirmDialogIntent(
         context: Context,
         packageName: String,
         notificationId: Int,
         bypassMode: Boolean,
     ): PendingIntent {
-        val intent = Intent(context, NewAppConfirmActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            putExtra(EXTRA_PACKAGE_NAME, packageName)
-            putExtra(EXTRA_NOTIFICATION_ID, notificationId)
-            putExtra(EXTRA_BYPASS_MODE, bypassMode)
-        }
+        val intent = buildConfirmDialogIntent(context, packageName, notificationId, bypassMode)
         val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         } else {

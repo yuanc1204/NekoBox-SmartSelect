@@ -7,10 +7,12 @@ import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import io.nekohasekai.sagernet.ktx.app
 import io.nekohasekai.sagernet.ktx.listenForPackageChanges
+import io.nekohasekai.sagernet.ktx.runOnDefaultDispatcher
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import moe.matsuri.nb4a.plugin.Plugins
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
 object PackageCache {
@@ -28,12 +30,15 @@ object PackageCache {
         if (registerd.getAndSet(true)) return
         reload()
         app.listenForPackageChanges(false) {
-            reload()
-            labelMap.clear()
+            runOnDefaultDispatcher {
+                reload()
+                labelMap.clear()
+            }
         }
         loaded.unlock()
     }
 
+    @Synchronized
     @SuppressLint("InlinedApi")
     fun reload() {
         val rawPackageInfo = app.packageManager.getInstalledPackages(
@@ -82,7 +87,7 @@ object PackageCache {
         }
     }
 
-    private val labelMap = mutableMapOf<String, String>()
+    private val labelMap = ConcurrentHashMap<String, String>()
     fun loadLabel(packageName: String): String {
         var label = labelMap[packageName]
         if (label != null) return label
