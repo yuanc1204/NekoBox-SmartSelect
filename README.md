@@ -1,8 +1,8 @@
-# NekoBox Auto 1.4.3
+# NekoBox-SmartSelect
 
-[下载 1.4.3 APK（arm64-v8a）](https://github.com/yuanc1204/NekoBoxForAndroid-AutoDetect/releases/download/v1.4.3/NekoBox-1.4.3-AutoDetect-arm64-v8a.apk) · [查看发布说明](https://github.com/yuanc1204/NekoBoxForAndroid-AutoDetect/releases/tag/v1.4.3)
+[下载 1.4.3 APK（arm64-v8a）](https://github.com/yuanc1204/NekoBox-SmartSelect/releases/download/v1.4.3/NekoBox-1.4.3-AutoDetect-arm64-v8a.apk) · [查看发布说明](https://github.com/yuanc1204/NekoBox-SmartSelect/releases/tag/v1.4.3)
 
-基于 [MatsuriDayo/NekoBoxForAndroid](https://github.com/MatsuriDayo/NekoBoxForAndroid) v1.4.2 的个人定制版。包名为 `moe.nb4a.autodetect`，可与官方版共存。
+基于 [MatsuriDayo/NekoBoxForAndroid](https://github.com/MatsuriDayo/NekoBoxForAndroid) v1.4.2 的个人定制版，支持在分应用代理中一键勾选需要代理的应用。安装后桌面名称为 **NekoBox Auto**，包名为 `moe.nb4a.autodetect`，可与官方版共存。
 
 ## 新增的自动勾选规则
 
