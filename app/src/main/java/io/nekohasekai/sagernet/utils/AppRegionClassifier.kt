@@ -1,11 +1,9 @@
 package io.nekohasekai.sagernet.utils
 
-import android.Manifest
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.os.Build
-import moe.matsuri.nb4a.utils.NGUtil
 import java.util.zip.ZipFile
 
 enum class AppRegion {
@@ -239,9 +237,6 @@ object AppRegionClassifier {
         return CHINA_SDK_ENTRY_MARKERS.any { name.contains(it) }
     }
 
-    @Volatile
-    private var cachedAssetOverseasPackages: Set<String>? = null
-
     fun isKnownOverseasPackage(
         packageName: String,
         assetOverseasPackages: Set<String> = emptySet(),
@@ -272,7 +267,6 @@ object AppRegionClassifier {
         assetPackages: Set<String>,
         installSources: () -> List<String>,
         scanChinaSdk: () -> Boolean,
-        deferUnknownSource: Boolean = false,
     ): ClassificationResult {
         if (isKnownOverseasPackage(pkg, assetPackages)) {
             return ClassificationResult(AppRegion.OVERSEAS, ClassificationReason.OVERSEAS_RULE)
@@ -289,10 +283,6 @@ object AppRegionClassifier {
         if (!overseas && installers.any { it in CHINA_STORES }) {
             return ClassificationResult(AppRegion.CHINA, ClassificationReason.CHINA_STORE)
         }
-        // While waiting for installer metadata, avoid scanning the same APK on each retry.
-        if (!overseas && deferUnknownSource) {
-            return ClassificationResult(AppRegion.UNKNOWN, ClassificationReason.UNKNOWN)
-        }
         if (scanChinaSdk()) {
             return ClassificationResult(AppRegion.CHINA, ClassificationReason.CHINA_SDK)
         }
@@ -302,100 +292,33 @@ object AppRegionClassifier {
         return ClassificationResult(AppRegion.UNKNOWN, ClassificationReason.UNKNOWN)
     }
 
-    fun shouldTriggerForMode(region: AppRegion, bypassMode: Boolean): Boolean {
-        return if (bypassMode) {
-            region == AppRegion.CHINA
-        } else {
-            region == AppRegion.OVERSEAS
+    // Android routes traffic by UID. A single positive match must win for the
+    // whole group in both proxy and bypass mode, regardless of package order.
+    fun selectedUids(
+        packages: Map<String, Int>,
+        bypass: Boolean,
+        needsProxy: (String) -> Boolean,
+    ): Set<Int> {
+        val proxy = mutableSetOf<Int>()
+        for ((pkg, uid) in packages) {
+            if (uid !in proxy && (uid == 1000 || needsProxy(pkg))) proxy.add(uid)
         }
+        return if (bypass) packages.values.toSet() - proxy else proxy
     }
 
-    fun parsePackageSet(raw: String): LinkedHashSet<String> {
-        val set = LinkedHashSet<String>()
-        raw.lineSequence().forEach { line ->
-            val trimmed = line.trim()
-            if (trimmed.isNotEmpty()) {
-                set.add(trimmed)
-            }
-        }
-        return set
-    }
-
-    fun containsPackageInIndividual(current: String, packageName: String): Boolean {
-        val target = packageName.trim()
-        if (target.isEmpty()) return false
-        return current.lineSequence().any { it.trim() == target }
-    }
-
-    fun addPackageToIndividual(current: String, packageName: String): String {
-        val target = packageName.trim()
-        if (target.isEmpty()) return current
-        val set = parsePackageSet(current)
-        set.add(target)
-        return set.joinToString("\n")
-    }
-
-    fun removePackageFromIndividual(current: String, packageName: String): String {
-        val target = packageName.trim()
-        if (target.isEmpty()) return current
-        val set = parsePackageSet(current)
-        set.remove(target)
-        return set.joinToString("\n")
-    }
-
-    fun loadAssetOverseasPackages(context: Context): Set<String> {
-        cachedAssetOverseasPackages?.let { return it }
-        val loaded = runCatching {
-            val content = NGUtil.readTextFromAssets(context.applicationContext, "proxy_packagename.txt")
-            content.lineSequence()
-                .map { it.trim() }
-                .filter { pkg ->
-                    pkg.isNotEmpty() &&
-                        pkg !in EXCLUDED_ASSET_PACKAGES &&
-                        EXCLUDED_ASSET_PREFIXES.none { pkg.startsWith(it) }
-                }
-                .toSet()
-        }.getOrDefault(emptySet())
-        cachedAssetOverseasPackages = loaded
-        return loaded
-    }
-
-    fun classifyInstalledApp(context: Context, packageName: String): ClassificationResult? {
-        return try {
-            classifyForDetection(context, packageName)
-        } catch (_: PackageManager.NameNotFoundException) {
-            null
-        }
-    }
-
-    // A package missing just after installation is retryable, unlike a filtered package.
-    internal fun classifyForDetection(
-        context: Context,
-        packageName: String,
-        deferUnknownSource: Boolean = false,
-    ): ClassificationResult? {
-        if (packageName.isBlank() || packageName == context.packageName) return null
+    fun needsProxy(context: Context, info: ApplicationInfo, assetPackages: Set<String>): Boolean {
+        val pkg = info.packageName
+        // The manual list includes system packages with no launcher entry.
+        if (pkg in assetPackages || isKnownOverseasPackage(pkg)) return true
+        if (isKnownChinaPackage(pkg)) return false
         val pm = context.packageManager
-        @Suppress("DEPRECATION")
-        val pkgInfo = pm.getPackageInfo(packageName, PackageManager.GET_PERMISSIONS)
+        val system = info.flags and (ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0
+        if (system && pm.getLaunchIntentForPackage(pkg) == null) return false
 
-        val hasInternet = pkgInfo.requestedPermissions?.contains(Manifest.permission.INTERNET) == true
-        if (!hasInternet) return null
-
-        val appInfo = pkgInfo.applicationInfo ?: throw PackageManager.NameNotFoundException(packageName)
-        val isSystem = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0 ||
-            (appInfo.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0
-        if (isSystem && pm.getLaunchIntentForPackage(packageName) == null) {
-            return null
-        }
-
-        return classify(
-            packageName,
-            loadAssetOverseasPackages(context),
-            { getInstallerPackages(pm, packageName) },
-            { scanApkForChinaSdk(appInfo) },
-            deferUnknownSource,
-        )
+        val sources = getInstallerPackages(pm, pkg)
+        // Unknown and domestic sources cannot become overseas via an SDK scan.
+        if (sources.none { it in OVERSEAS_STORES }) return false
+        return classify(pkg, assetPackages, { sources }, { scanApkForChinaSdk(info) }).region == AppRegion.OVERSEAS
     }
 
     private fun getInstallerPackages(pm: PackageManager, packageName: String): List<String> {
@@ -411,10 +334,7 @@ object AppRegionClassifier {
                 @Suppress("DEPRECATION")
                 listOfNotNull(pm.getInstallerPackageName(packageName)).filter { it.isNotBlank() }
             }
-        }.getOrElse {
-            if (it is PackageManager.NameNotFoundException) throw it
-            emptyList()
-        }
+        }.getOrDefault(emptyList())
     }
 
     private fun scanApkForChinaSdk(appInfo: ApplicationInfo): Boolean {

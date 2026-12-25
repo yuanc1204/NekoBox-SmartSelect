@@ -28,8 +28,6 @@ object Key {
     const val PROXY_APPS = "proxyApps"
     const val BYPASS_MODE = "bypassMode"
     const val INDIVIDUAL = "individual"
-    const val NEW_APP_DETECT_MODE = "newAppDetectMode"
-    const val NEW_APP_KNOWN_PACKAGES = "newAppKnownPackages"
     const val METERED_NETWORK = "meteredNetwork"
 
     const val TRAFFIC_SNIFFING = "trafficSniffing"

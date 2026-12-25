@@ -1,7 +1,6 @@
 package io.nekohasekai.sagernet.bg
 
 import android.app.Service
-import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -51,7 +50,7 @@ class BaseService {
             when (intent.action) {
                 Intent.ACTION_SHUTDOWN -> service.persistStats()
                 Action.RELOAD -> service.reload()
-                // Only the running VPN owns the routing table. A dialog may be in another process.
+                // Per-app changes require rebuilding the VPN even with a selector group.
                 Action.RELOAD_VPN -> if (service is VpnService && state.canStop) service.reloadVpn()
                 // Action.SWITCH_WAKE_LOCK -> runOnDefaultDispatcher { service.switchWakeLock() }
                 PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED -> {
@@ -80,7 +79,6 @@ class BaseService {
             }
         }
         var closeReceiverRegistered = false
-        var packageReceiver: BroadcastReceiver? = null
 
         val binder = Binder(this)
         var connectingJob: Job? = null
@@ -270,10 +268,6 @@ class BaseService {
                         unregisterReceiver(data.receiver)
                         data.closeReceiverRegistered = false
                     }
-                    data.packageReceiver?.let {
-                        runCatching { unregisterReceiver(it) }
-                        data.packageReceiver = null
-                    }
                     data.proxy = null
                 }
 
@@ -328,8 +322,6 @@ class BaseService {
             } else {
                 data.notification?.postNotificationWakeLockStatus(false)
             }
-
-            NewAppProxyManager.syncInstalledPackages(this@Interface as Context, onConnect = true)
         }
 
         fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -377,9 +369,6 @@ class BaseService {
                     )
                 }
                 data.closeReceiverRegistered = true
-            }
-            if (data.packageReceiver == null) {
-                data.packageReceiver = NewAppProxyManager.registerPackageReceiver(this)
             }
 
             data.changeState(State.Connecting)

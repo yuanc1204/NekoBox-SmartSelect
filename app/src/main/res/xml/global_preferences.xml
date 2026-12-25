@@ -102,14 +102,6 @@
             app:key="proxyApps"
             app:summary="@string/proxied_apps_summary"
             app:title="@string/proxied_apps" />
-        <moe.matsuri.nb4a.ui.SimpleMenuPreference
-            app:defaultValue="ask"
-            app:entries="@array/new_app_detect_mode_entries"
-            app:entryValues="@array/new_app_detect_mode_values"
-            app:icon="@drawable/ic_navigation_apps"
-            app:key="newAppDetectMode"
-            app:title="@string/new_app_detect_mode"
-            app:useSimpleSummaryProvider="true" />
         <SwitchPreference
             app:icon="@drawable/ic_baseline_legend_toggle_24"
             app:key="bypassLan"

@@ -272,14 +272,6 @@
             android:launchMode="singleInstance"
             android:theme="@style/Theme.SagerNet.Dialog" />
 
-        <activity
-            android:name="io.nekohasekai.sagernet.ui.NewAppConfirmActivity"
-            android:configChanges="uiMode"
-            android:excludeFromRecents="true"
-            android:exported="false"
-            android:taskAffinity=""
-            android:theme="@style/Theme.SagerNet.Dialog" />
-
         <service
             android:name="io.nekohasekai.sagernet.bg.ProxyService"
             android:exported="false"
@@ -345,11 +337,6 @@
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
-
-        <receiver
-            android:name="io.nekohasekai.sagernet.bg.NewAppActionReceiver"
-            android:exported="false"
-            android:process=":bg" />
 
         <service
             android:name="androidx.room.MultiInstanceInvalidationService"

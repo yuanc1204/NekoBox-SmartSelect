@@ -12,7 +12,6 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import io.nekohasekai.sagernet.Key
 import io.nekohasekai.sagernet.R
 import io.nekohasekai.sagernet.SagerNet
-import io.nekohasekai.sagernet.bg.NewAppProxyManager
 import io.nekohasekai.sagernet.database.DataStore
 import io.nekohasekai.sagernet.database.preference.EditTextPreferenceModifiers
 import io.nekohasekai.sagernet.ktx.*
@@ -22,7 +21,6 @@ import moe.matsuri.nb4a.ui.*
 class SettingsPreferenceFragment : PreferenceFragmentCompat() {
 
     private lateinit var isProxyApps: SwitchPreference
-    private lateinit var newAppDetectMode: SimpleMenuPreference
 
     private lateinit var globalCustomConfig: EditConfigPreference
 
@@ -124,7 +122,6 @@ class SettingsPreferenceFragment : PreferenceFragmentCompat() {
             if (newValue as Boolean) DataStore.dirty = true
             newValue
         }
-        newAppDetectMode = findPreference(Key.NEW_APP_DETECT_MODE)!!
 
         val profileTrafficStatistics =
             findPreference<SwitchPreference>(Key.PROFILE_TRAFFIC_STATISTICS)!!
@@ -178,13 +175,6 @@ class SettingsPreferenceFragment : PreferenceFragmentCompat() {
 
         if (::isProxyApps.isInitialized) {
             isProxyApps.isChecked = DataStore.proxyApps
-        }
-        if (::newAppDetectMode.isInitialized) {
-            val normalized = NewAppProxyManager.normalizedMode(DataStore.newAppDetectMode)
-            if (DataStore.newAppDetectMode != normalized) {
-                DataStore.newAppDetectMode = normalized
-            }
-            newAppDetectMode.value = normalized
         }
         if (::globalCustomConfig.isInitialized) {
             globalCustomConfig.notifyChanged()

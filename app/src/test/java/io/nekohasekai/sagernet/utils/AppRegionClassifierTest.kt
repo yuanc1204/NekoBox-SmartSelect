@@ -10,8 +10,10 @@ class AppRegionClassifierTest {
     @Test
     fun classifiesKnownOverseasApps() {
         val packages = listOf(
-            "com.anthropic.claude",
+            "ai.x.grok",
+            "com.android.vending",
             "com.openai.chatgpt",
+            "com.anthropic.claude",
             "ai.perplexity.app.android",
             "org.telegram.messenger",
             "com.discord",
@@ -163,34 +165,34 @@ class AppRegionClassifierTest {
     }
 
     @Test
-    fun shouldTriggerRespectsProxyAndBypassModes() {
-        assertTrue(AppRegionClassifier.shouldTriggerForMode(AppRegion.OVERSEAS, bypassMode = false))
-        assertFalse(AppRegionClassifier.shouldTriggerForMode(AppRegion.CHINA, bypassMode = false))
-        assertFalse(AppRegionClassifier.shouldTriggerForMode(AppRegion.UNKNOWN, bypassMode = false))
-
-        assertTrue(AppRegionClassifier.shouldTriggerForMode(AppRegion.CHINA, bypassMode = true))
-        assertFalse(AppRegionClassifier.shouldTriggerForMode(AppRegion.OVERSEAS, bypassMode = true))
-        assertFalse(AppRegionClassifier.shouldTriggerForMode(AppRegion.UNKNOWN, bypassMode = true))
+    fun sharingUidWithMatchedAppNeverBypassesIt() {
+        val apps = linkedMapOf(
+            "com.example.unknown" to 123,
+            "ai.x.grok" to 123,
+            "com.tencent.mm" to 456,
+            "android" to 1000,
+        )
+        for (packages in listOf(apps, apps.entries.reversed().associate { it.toPair() })) {
+            val proxy = AppRegionClassifier.selectedUids(packages, false) {
+                AppRegionClassifier.isKnownOverseasPackage(it)
+            }
+            val bypass = AppRegionClassifier.selectedUids(packages, true) {
+                AppRegionClassifier.isKnownOverseasPackage(it)
+            }
+            assertEquals(setOf(123, 1000), proxy)
+            assertEquals(setOf(456), bypass)
+        }
     }
 
     @Test
-    fun individualListHelpersAddDedupAndRemoveCleanly() {
-        assertEquals(
-            "com.anthropic.claude",
-            AppRegionClassifier.addPackageToIndividual("", "com.anthropic.claude"),
-        )
-        val added = AppRegionClassifier.addPackageToIndividual(
-            "org.telegram.messenger\n\ncom.discord",
-            "com.anthropic.claude",
-        )
-        assertEquals("org.telegram.messenger\ncom.discord\ncom.anthropic.claude", added)
-        assertTrue(AppRegionClassifier.containsPackageInIndividual(added, "com.anthropic.claude"))
-
-        val deduped = AppRegionClassifier.addPackageToIndividual(added, "com.anthropic.claude")
-        assertEquals(added, deduped)
-
-        val removed = AppRegionClassifier.removePackageFromIndividual(deduped, "com.discord")
-        assertEquals("org.telegram.messenger\ncom.anthropic.claude", removed)
-        assertFalse(AppRegionClassifier.containsPackageInIndividual(removed, "com.discord"))
+    fun newSelectionIncludesNewlyInstalledPackageAndIgnoresOldSnapshot() {
+        val apps = mutableMapOf("com.android.vending" to 42)
+        fun select() = AppRegionClassifier.selectedUids(apps, false) {
+            AppRegionClassifier.isKnownOverseasPackage(it)
+        }
+        assertEquals(setOf(42), select())
+        apps["com.google.android.apps.newapp"] = 43
+        apps.remove("com.android.vending")
+        assertEquals(setOf(43), select())
     }
 }

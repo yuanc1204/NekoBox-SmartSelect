@@ -150,8 +150,6 @@ object DataStore : OnPreferenceDataStoreChangeListener {
     var proxyApps by configurationStore.boolean(Key.PROXY_APPS)
     var bypass by configurationStore.boolean(Key.BYPASS_MODE) { true }
     var individual by configurationStore.string(Key.INDIVIDUAL)
-    var newAppDetectMode by configurationStore.string(Key.NEW_APP_DETECT_MODE) { "ask" }
-    var newAppKnownPackages by configurationStore.string(Key.NEW_APP_KNOWN_PACKAGES)
     var showDirectSpeed by configurationStore.boolean(Key.SHOW_DIRECT_SPEED) { true }
 
     val persistAcrossReboot by configurationStore.boolean(Key.PERSIST_ACROSS_REBOOT) { false }
