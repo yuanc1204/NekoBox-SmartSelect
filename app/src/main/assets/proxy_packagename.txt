@@ -412,3 +412,6 @@ com.booking
 com.strava
 com.goodreads
 com.soundcloud.android
+com.google.android.apps.antigravity
+com.google.android.apps.labs.language.tailwind
+com.bybit.app

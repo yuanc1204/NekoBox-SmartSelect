@@ -2,6 +2,7 @@ package io.nekohasekai.sagernet.bg
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -20,6 +21,7 @@ import io.nekohasekai.sagernet.database.DataStore
 import io.nekohasekai.sagernet.ktx.Logs
 import io.nekohasekai.sagernet.ktx.runOnIoDispatcher
 import io.nekohasekai.sagernet.ui.AppManagerActivity
+import io.nekohasekai.sagernet.ui.NewAppConfirmActivity
 import io.nekohasekai.sagernet.utils.AppRegion
 import io.nekohasekai.sagernet.utils.AppRegionClassifier
 import io.nekohasekai.sagernet.utils.ClassificationReason
@@ -33,8 +35,9 @@ object NewAppProxyManager {
     const val MODE_AUTO = "auto"
     const val MODE_OFF = "off"
 
-    const val CHANNEL_ASK = "new-app-detect"
+    const val CHANNEL_ASK = "new-app-detect-v2"
     const val CHANNEL_INFO = "new-app-detect-info"
+    private const val LEGACY_CHANNEL_ASK = "new-app-detect"
 
     const val ACTION_APPROVE = "moe.nb4a.NEW_APP_APPROVE"
     const val ACTION_APPROVE_AND_AUTO = "moe.nb4a.NEW_APP_APPROVE_AND_AUTO"
@@ -43,6 +46,8 @@ object NewAppProxyManager {
 
     const val EXTRA_PACKAGE_NAME = "package_name"
     const val EXTRA_NOTIFICATION_ID = "notification_id"
+    const val EXTRA_BYPASS_MODE = "bypass_mode"
+    const val EXTRA_REASON_TEXT = "reason_text"
 
     private const val SYNC_DEBOUNCE_MS = 3_000L
     private val lastSyncMs = AtomicLong(0L)
@@ -52,20 +57,22 @@ object NewAppProxyManager {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
                 ?: return
-            nm.createNotificationChannels(
-                listOf(
-                    NotificationChannel(
-                        CHANNEL_ASK,
-                        context.getString(R.string.new_app_detect_channel),
-                        NotificationManager.IMPORTANCE_HIGH,
-                    ),
-                    NotificationChannel(
-                        CHANNEL_INFO,
-                        context.getString(R.string.new_app_detect_info_channel),
-                        NotificationManager.IMPORTANCE_LOW,
-                    ),
-                )
+            runCatching { nm.deleteNotificationChannel(LEGACY_CHANNEL_ASK) }
+            val askChannel = NotificationChannel(
+                CHANNEL_ASK,
+                context.getString(R.string.new_app_detect_channel),
+                NotificationManager.IMPORTANCE_HIGH,
+            ).apply {
+                enableVibration(true)
+                setShowBadge(true)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            }
+            val infoChannel = NotificationChannel(
+                CHANNEL_INFO,
+                context.getString(R.string.new_app_detect_info_channel),
+                NotificationManager.IMPORTANCE_LOW,
             )
+            nm.createNotificationChannels(listOf(askChannel, infoChannel))
         }
     }
 
@@ -270,8 +277,19 @@ object NewAppProxyManager {
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setDefaults(NotificationCompat.DEFAULT_ALL)
+            .setCategory(NotificationCompat.CATEGORY_RECOMMENDATION)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setAutoCancel(true)
-            .setContentIntent(createOpenAppManagerIntent(context, notificationId))
+            .setContentIntent(
+                createConfirmDialogIntent(
+                    context = context,
+                    packageName = packageName,
+                    notificationId = notificationId,
+                    bypassMode = bypassMode,
+                    reasonText = reasonText,
+                )
+            )
             .addAction(
                 0,
                 context.getString(R.string.new_app_action_approve),
@@ -336,6 +354,28 @@ object NewAppProxyManager {
             )
 
         NotificationManagerCompat.from(context).notify(notificationId, builder.build())
+    }
+
+    private fun createConfirmDialogIntent(
+        context: Context,
+        packageName: String,
+        notificationId: Int,
+        bypassMode: Boolean,
+        reasonText: String,
+    ): PendingIntent {
+        val intent = Intent(context, NewAppConfirmActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_PACKAGE_NAME, packageName)
+            putExtra(EXTRA_NOTIFICATION_ID, notificationId)
+            putExtra(EXTRA_BYPASS_MODE, bypassMode)
+            putExtra(EXTRA_REASON_TEXT, reasonText)
+        }
+        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        } else {
+            PendingIntent.FLAG_UPDATE_CURRENT
+        }
+        return PendingIntent.getActivity(context, notificationId * 10 + 9, intent, flags)
     }
 
     private fun createOpenAppManagerIntent(context: Context, notificationId: Int): PendingIntent {

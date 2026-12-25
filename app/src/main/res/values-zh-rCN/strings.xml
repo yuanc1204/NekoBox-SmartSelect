@@ -526,4 +526,8 @@
     <string name="new_app_reason_overseas_store">海外商店安装</string>
     <string name="new_app_reason_china_store">国内商店安装</string>
     <string name="new_app_reason_unknown">未知来源</string>
+    <string name="new_app_action_ignore">忽略</string>
+    <string name="new_app_dialog_message_proxy">包名：%1$s\n判定依据：%2$s\n\n是否将 %3$s 加入代理列表？</string>
+    <string name="new_app_dialog_message_bypass">包名：%1$s\n判定依据：%2$s\n\n是否将 %3$s 加入绕过列表？</string>
+    <string name="new_app_dialog_auto_checkbox">后续新应用自动加入，不再询问（可在设置更改）</string>
 </resources>

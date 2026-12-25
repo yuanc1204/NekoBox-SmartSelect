@@ -16,6 +16,9 @@ class AppRegionClassifierTest {
             "org.telegram.messenger",
             "com.discord",
             "com.google.android.youtube",
+            "com.google.android.apps.antigravity",
+            "com.google.android.apps.labs.language.tailwind",
+            "com.bybit.app",
         )
         for (pkg in packages) {
             val result = AppRegionClassifier.classify(
@@ -28,6 +31,14 @@ class AppRegionClassifierTest {
             assertEquals("Expected OVERSEAS for $pkg", AppRegion.OVERSEAS, result.region)
             assertEquals(ClassificationReason.OVERSEAS_RULE, result.reason)
         }
+        val webviewResult = AppRegionClassifier.classify(
+            AppSignalInput(
+                packageName = "com.google.android.webview",
+                installerPackage = null,
+                hasChinaSdk = false,
+            )
+        )
+        assertEquals(AppRegion.UNKNOWN, webviewResult.region)
     }
 
     @Test

@@ -38,6 +38,7 @@ import io.nekohasekai.sagernet.ktx.app
 import io.nekohasekai.sagernet.ktx.crossFadeFrom
 import io.nekohasekai.sagernet.ktx.onMainDispatcher
 import io.nekohasekai.sagernet.ktx.runOnDefaultDispatcher
+import io.nekohasekai.sagernet.utils.AppRegion
 import io.nekohasekai.sagernet.utils.AppRegionClassifier
 import io.nekohasekai.sagernet.utils.PackageCache
 import io.nekohasekai.sagernet.widget.ListListener
@@ -339,55 +340,74 @@ class AppManagerActivity : ThemedActivity() {
         MaterialAlertDialogBuilder(this).setTitle(R.string.confirm)
             .setMessage(R.string.auto_select_proxy_apps_message)
             .setPositiveButton(R.string.yes) { _, _ ->
-                try {
-                    val needProxyAppsList = getAutoProxyApps("")
-                    val bypass = DataStore.bypass
-                    proxiedUids.clear()
-                    for (app in cachedApps) {
-                        val needProxy =
-                            needProxyAppsList.contains(app.key) ||
-                                AppRegionClassifier.isKnownOverseasPackage(app.key) ||
-                                (app.value.applicationInfo?.uid ?: 0) == 1000
-                        if (needProxy) {
-                            if (!bypass) {
-                                app.value.applicationInfo?.apply {
-                                    proxiedUids[uid] = true
+                runOnDefaultDispatcher {
+                    try {
+                        val needProxyAppsList = getAutoProxyApps("")
+                        val bypass = DataStore.bypass
+                        val newProxiedUids = SparseBooleanArray()
+                        for (appEntry in cachedApps) {
+                            val pkg = appEntry.key
+                            val uid = appEntry.value.applicationInfo?.uid ?: 0
+                            val needProxy =
+                                needProxyAppsList.contains(pkg) ||
+                                    AppRegionClassifier.isKnownOverseasPackage(pkg) ||
+                                    AppRegionClassifier.classifyInstalledApp(
+                                        this@AppManagerActivity,
+                                        pkg
+                                    )?.region == AppRegion.OVERSEAS ||
+                                    uid == 1000
+                            if (needProxy) {
+                                if (!bypass) {
+                                    appEntry.value.applicationInfo?.apply {
+                                        newProxiedUids[this.uid] = true
+                                    }
                                 }
-                            }
-                        } else {
-                            if (bypass) {
-                                app.value.applicationInfo?.apply {
-                                    proxiedUids[uid] = true
+                            } else {
+                                if (bypass) {
+                                    appEntry.value.applicationInfo?.apply {
+                                        newProxiedUids[this.uid] = true
+                                    }
                                 }
                             }
                         }
+                        proxiedUids.clear()
+                        for (i in 0 until newProxiedUids.size()) {
+                            proxiedUids[newProxiedUids.keyAt(i)] = newProxiedUids.valueAt(i)
+                        }
+                        DataStore.individual =
+                            apps.filter { isProxiedApp(it) }.joinToString("\n") { it.packageName }
+                        apps =
+                            apps.sortedWith(compareBy({ !isProxiedApp(it) }, { it.name.toString() }))
+                        onMainDispatcher {
+                            appsAdapter.filter.filter(binding.search.text?.toString() ?: "")
+                        }
+                    } catch (e: Exception) {
+                        Logs.e(e)
                     }
-                    DataStore.individual =
-                        apps.filter { isProxiedApp(it) }.joinToString("\n") { it.packageName }
-                    apps = apps.sortedWith(compareBy({ !isProxiedApp(it) }, { it.name.toString() }))
-                    appsAdapter.filter.filter(binding.search.text?.toString() ?: "")
-                } catch (e: Exception) {
-                    Logs.e(e)
                 }
             }
             .setNegativeButton(R.string.no, null)
             .show()
     }
 
-    private fun getAutoProxyApps(content: String): List<String> {
-        var list = listOf<String>()
-        try {
+    private fun getAutoProxyApps(content: String): Set<String> {
+        return try {
             val proxyApps = if (TextUtils.isEmpty(content)) {
                 NGUtil.readTextFromAssets(app, "proxy_packagename.txt")
             } else {
                 content
             }
-            if (!TextUtils.isEmpty(proxyApps)) {
-                list = proxyApps.split("\n")
+            if (TextUtils.isEmpty(proxyApps)) {
+                emptySet()
+            } else {
+                proxyApps.lineSequence()
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() }
+                    .toSet()
             }
         } catch (_: Exception) {
+            emptySet()
         }
-        return list
     }
 
     override fun supportNavigateUpTo(upIntent: Intent) =
