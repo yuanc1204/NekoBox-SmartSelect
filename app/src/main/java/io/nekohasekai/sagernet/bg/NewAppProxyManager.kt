@@ -12,19 +12,23 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import io.nekohasekai.sagernet.R
 import io.nekohasekai.sagernet.SagerNet
 import io.nekohasekai.sagernet.database.DataStore
+import io.nekohasekai.sagernet.database.preference.PublicDatabase
 import io.nekohasekai.sagernet.ktx.Logs
 import io.nekohasekai.sagernet.ktx.runOnIoDispatcher
 import io.nekohasekai.sagernet.ui.AppManagerActivity
 import io.nekohasekai.sagernet.ui.NewAppConfirmActivity
+import io.nekohasekai.sagernet.utils.AppRegion
 import io.nekohasekai.sagernet.utils.AppRegionClassifier
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
+import io.nekohasekai.sagernet.utils.ClassificationResult
+import kotlinx.coroutines.delay
+import java.util.concurrent.Callable
 import java.util.concurrent.atomic.AtomicLong
 
 object NewAppProxyManager {
@@ -56,7 +60,6 @@ object NewAppProxyManager {
 
     private const val SYNC_DEBOUNCE_MS = 3_000L
     private val lastSyncMs = AtomicLong(0L)
-    private val stateMutex = Mutex()
 
     fun ensureNotificationChannels(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -88,14 +91,16 @@ object NewAppProxyManager {
                     return
                 }
                 val pkg = intent.data?.schemeSpecificPart ?: return
+                if (pkg.isBlank() || pkg == ctx.packageName) return
+                val receivedAt = SystemClock.elapsedRealtime()
                 val appCtx = ctx.applicationContext
                 when (intent.action) {
                     Intent.ACTION_PACKAGE_ADDED -> runOnIoDispatcher {
-                        onPackageInstalled(appCtx, pkg)
+                        evaluateAndNotify(appCtx, pkg, receivedAt)
                     }
 
                     Intent.ACTION_PACKAGE_REMOVED -> runOnIoDispatcher {
-                        onPackageRemoved(pkg)
+                        runCatching { onPackageRemoved(appCtx, pkg) }.onFailure { Logs.w(it) }
                     }
                 }
             }
@@ -114,156 +119,170 @@ object NewAppProxyManager {
         return receiver
     }
 
-    fun syncInstalledPackages(context: Context) {
-        val now = System.currentTimeMillis()
+    fun syncInstalledPackages(context: Context, onConnect: Boolean = false) {
+        val now = SystemClock.elapsedRealtime()
         val prev = lastSyncMs.get()
-        if (now - prev < SYNC_DEBOUNCE_MS) return
+        // Reconnects can follow an automatic list change immediately. The receiver
+        // was unregistered during the restart, so always check that gap.
+        if (!onConnect && prev != 0L && now - prev < SYNC_DEBOUNCE_MS) return
         if (!lastSyncMs.compareAndSet(prev, now)) return
 
         val appCtx = context.applicationContext
         runOnIoDispatcher {
-            AppRegionClassifier.loadAssetOverseasPackages(appCtx)
-            val installed = queryInternetPackages(appCtx)
-            val newPackages = stateMutex.withLock {
-                val rawKnown = DataStore.newAppKnownPackages
-                if (rawKnown.isBlank()) {
-                    DataStore.newAppKnownPackages = installed.joinToString("\n")
-                    return@withLock emptyList()
-                }
-                val known = AppRegionClassifier.parsePackageSet(rawKnown)
-                val added = installed.filter { it !in known }
-                var changed = false
-                if (installed.size >= 5) {
-                    changed = known.retainAll(installed)
-                }
-                if (added.isNotEmpty()) {
-                    known.addAll(added)
-                    changed = true
-                }
-                if (changed) {
-                    DataStore.newAppKnownPackages = known.joinToString("\n")
-                }
-                added
-            }
-            for (pkg in newPackages) {
-                evaluateAndNotify(appCtx, pkg)
+            try {
+                val before = AppRegionClassifier.parsePackageSet(DataStore.newAppKnownPackages)
+                val installed = queryInternetPackages(appCtx)
+                if (installed.isEmpty()) return@runOnIoDispatcher
+                val added = withSnapshot { known -> findNewPackages(before, installed, known) }
+                for (pkg in added) evaluateAndNotify(appCtx, pkg)
+            } catch (e: Exception) {
+                Logs.w(e)
             }
         }
     }
 
-    suspend fun onPackageInstalled(context: Context, packageName: String) {
-        if (packageName.isBlank() || packageName == context.packageName) return
-        val shouldEvaluate = stateMutex.withLock {
-            val rawKnown = DataStore.newAppKnownPackages
-            val known = AppRegionClassifier.parsePackageSet(rawKnown)
-            if (packageName in known) {
-                Logs.d("[NewAppDetect] Skip $packageName: already in known snapshot")
-                false
-            } else {
-                known.add(packageName)
-                DataStore.newAppKnownPackages = known.joinToString("\n")
-                true
-            }
+    internal fun findNewPackages(
+        before: Set<String>,
+        installed: Set<String>,
+        known: MutableSet<String>,
+    ): List<String> {
+        if (known.isEmpty()) {
+            known.addAll(installed)
+            return emptyList()
         }
-        if (shouldEvaluate) {
-            evaluateAndNotify(context, packageName)
-        }
+        // Do not prune packages added by a broadcast during the system query.
+        if (installed.size >= 5) known.removeAll(before - installed)
+        // Candidates remain eligible until classification succeeds.
+        return installed.filterNot { it in known }
     }
 
-    suspend fun onPackageRemoved(packageName: String) {
-        if (packageName.isBlank()) return
-        stateMutex.withLock {
-            val rawKnown = DataStore.newAppKnownPackages
-            if (rawKnown.isNotBlank()) {
-                val known = AppRegionClassifier.parsePackageSet(rawKnown)
-                if (known.remove(packageName)) {
-                    DataStore.newAppKnownPackages = known.joinToString("\n")
-                }
-            }
-            if (AppRegionClassifier.containsPackageInIndividual(DataStore.individual, packageName)) {
-                DataStore.individual =
-                    AppRegionClassifier.removePackageFromIndividual(DataStore.individual, packageName)
-                Logs.d("[NewAppDetect] Cleaned removed package $packageName from individual")
-            }
+    // The UI and VPN run in separate processes. Only lock the database for the
+    // read/modify/write, never for APK scans or notification IPC.
+    private fun <T> withSnapshot(block: (MutableSet<String>) -> T): T =
+        PublicDatabase.instance.runInTransaction(Callable {
+            val raw = DataStore.newAppKnownPackages
+            val known = AppRegionClassifier.parsePackageSet(raw)
+            val result = block(known)
+            val updated = known.joinToString("\n")
+            if (updated != raw) DataStore.newAppKnownPackages = updated
+            result
+        })
+
+    fun setSelected(packageName: String, selected: Boolean) {
+        PublicDatabase.instance.runInTransaction {
+            updateSelection(packageName, selected)
         }
     }
 
-    private fun queryInternetPackages(context: Context): Set<String> {
-        val selfPkg = context.packageName
-        return runCatching {
-            @Suppress("DEPRECATION")
-            context.packageManager.getInstalledPackages(PackageManager.GET_PERMISSIONS)
-                .filter { pkgInfo ->
-                    pkgInfo.packageName != selfPkg &&
-                        pkgInfo.requestedPermissions?.contains(Manifest.permission.INTERNET) == true
-                }
-                .map { it.packageName }
-                .toCollection(LinkedHashSet())
-        }.getOrDefault(emptySet())
+    private fun updateSelection(packageName: String, selected: Boolean) {
+        val current = DataStore.individual
+        val updated = if (selected) {
+            AppRegionClassifier.addPackageToIndividual(current, packageName)
+        } else {
+            AppRegionClassifier.removePackageFromIndividual(current, packageName)
+        }
+        if (updated != current) DataStore.individual = updated
     }
 
-    private fun evaluateAndNotify(context: Context, packageName: String) {
+    private fun onPackageRemoved(context: Context, packageName: String) {
+        withSnapshot { known ->
+            known.remove(packageName)
+            updateSelection(packageName, false)
+        }
+        NotificationManagerCompat.from(context).cancel(notificationIdForPackage(packageName))
+    }
+
+    @Suppress("DEPRECATION")
+    private fun queryInternetPackages(context: Context): Set<String> =
+        context.packageManager.getInstalledPackages(PackageManager.GET_PERMISSIONS)
+            .filter { pkgInfo ->
+                pkgInfo.packageName != context.packageName &&
+                    pkgInfo.requestedPermissions?.contains(Manifest.permission.INTERNET) == true
+            }
+            .mapTo(LinkedHashSet()) { it.packageName }
+
+    private suspend fun evaluateAndNotify(
+        context: Context,
+        packageName: String,
+        receivedAt: Long? = null,
+    ) {
         try {
-            if (!DataStore.proxyApps) {
-                Logs.d("[NewAppDetect] Skip $packageName: proxyApps is off")
-                return
+            val rawKnown = DataStore.newAppKnownPackages
+            if (AppRegionClassifier.containsPackageInIndividual(rawKnown, packageName)) return
+            // A first install broadcast must not seed a one-package baseline.
+            if (rawKnown.isBlank()) {
+                val baseline = queryInternetPackages(context) - packageName
+                withSnapshot { if (it.isEmpty()) it.addAll(baseline) }
             }
-            val mode = normalizedMode(DataStore.newAppDetectMode)
-            if (mode == MODE_OFF) {
-                Logs.d("[NewAppDetect] Skip $packageName: mode is off")
-                return
-            }
-            if (AppRegionClassifier.containsPackageInIndividual(DataStore.individual, packageName)) {
-                Logs.d("[NewAppDetect] Skip $packageName: already in individual")
+
+            val enabled = DataStore.proxyApps && normalizedMode(DataStore.newAppDetectMode) != MODE_OFF
+            val result = if (enabled) {
+                classifyWithRetry(receivedAt != null) { deferUnknownSource ->
+                    AppRegionClassifier.classifyForDetection(context, packageName, deferUnknownSource)
+                }
+            } else null
+            val (mode, bypassMode) = withSnapshot { known ->
+                if (!known.add(packageName)) return@withSnapshot null
+                val bypass = DataStore.bypass
+                if (result == null || !DataStore.proxyApps ||
+                    !AppRegionClassifier.shouldTriggerForMode(result.region, bypass) ||
+                    AppRegionClassifier.containsPackageInIndividual(DataStore.individual, packageName)
+                ) return@withSnapshot null
+
+                when (normalizedMode(DataStore.newAppDetectMode)) {
+                    MODE_AUTO -> {
+                        updateSelection(packageName, true)
+                        MODE_AUTO to bypass
+                    }
+                    MODE_ASK -> MODE_ASK to bypass
+                    else -> null
+                }
+            } ?: run {
+                Logs.d("[NewAppDetect] Skip $packageName: $result, disabled, filtered or already handled")
                 return
             }
 
-            val result = AppRegionClassifier.classifyInstalledApp(context, packageName)
-            if (result == null) {
-                Logs.d("[NewAppDetect] Skip $packageName: filtered out (no INTERNET or system non-launcher)")
-                return
-            }
-            val bypassMode = DataStore.bypass
-            if (!AppRegionClassifier.shouldTriggerForMode(result.region, bypassMode)) {
-                Logs.d(
-                    "[NewAppDetect] Skip $packageName: region=${result.region} (${result.reason}), bypassMode=$bypassMode"
-                )
-                return
-            }
-
-            val appLabel = loadAppLabel(context, packageName)
             val notificationId = notificationIdForPackage(packageName)
-            Logs.d(
-                "[NewAppDetect] Trigger $packageName ($appLabel): region=${result.region} (${result.reason}), mode=$mode"
-            )
-
-            when (mode) {
-                MODE_AUTO -> {
-                    DataStore.individual =
-                        AppRegionClassifier.addPackageToIndividual(DataStore.individual, packageName)
-                    reloadVpnIfRunning()
-                    postAutoInfoNotification(
-                        context = context,
-                        notificationId = notificationId,
-                        packageName = packageName,
-                        appLabel = appLabel,
-                        bypassMode = bypassMode,
+            if (mode == MODE_AUTO) {
+                reloadVpnIfRunning()
+                postAutoInfoNotification(
+                    context, notificationId, packageName, loadAppLabel(context, packageName), bypassMode
+                )
+            } else {
+                var posted = false
+                try {
+                    posted = postAskNotification(
+                        context, notificationId, packageName, loadAppLabel(context, packageName), bypassMode
                     )
+                } finally {
+                    // Revisit on the next sync after the user enables notifications.
+                    if (!posted) withSnapshot { it.remove(packageName) }
                 }
-
-                else -> {
-                    postAskNotification(
-                        context = context,
-                        notificationId = notificationId,
-                        packageName = packageName,
-                        appLabel = appLabel,
-                        bypassMode = bypassMode,
-                    )
-                }
+                if (!posted) return
             }
+            val elapsed = receivedAt?.let { SystemClock.elapsedRealtime() - it }
+            val source = if (elapsed == null) "sync" else "broadcast to notify=$elapsed ms"
+            Logs.d("[NewAppDetect] $packageName: $result, mode=$mode, $source")
         } catch (e: Exception) {
-            Logs.w(e)
+            Logs.w("[NewAppDetect] Failed to process $packageName", e)
         }
+    }
+
+    internal suspend fun classifyWithRetry(
+        live: Boolean,
+        lookup: (deferUnknownSource: Boolean) -> ClassificationResult?,
+    ): ClassificationResult? {
+        if (!live) return lookup(false)
+        for (waitMs in listOf(200L, 600L)) {
+            try {
+                val result = lookup(true)
+                if (result?.region != AppRegion.UNKNOWN) return result
+            } catch (_: PackageManager.NameNotFoundException) {
+                // PackageManager can lag behind the installation broadcast.
+            }
+            delay(waitMs)
+        }
+        return lookup(false)
     }
 
     fun notificationIdForPackage(packageName: String): Int {
@@ -271,12 +290,11 @@ object NewAppProxyManager {
     }
 
     fun reloadVpnIfRunning() {
-        if (DataStore.serviceState.canStop || DataStore.baseService != null) {
-            SagerNet.reloadVpnService()
-        }
+        // Only the running service registers for this app-scoped broadcast.
+        SagerNet.reloadVpnService()
     }
 
-    private fun canPostNotifications(context: Context): Boolean {
+    private fun canPostNotifications(context: Context, channelId: String): Boolean {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (ContextCompat.checkSelfPermission(
                     context,
@@ -286,7 +304,14 @@ object NewAppProxyManager {
                 return false
             }
         }
-        return NotificationManagerCompat.from(context).areNotificationsEnabled()
+        if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val manager = context.getSystemService(NotificationManager::class.java) ?: return false
+            val channel = manager.getNotificationChannel(channelId)
+            if (channel == null) ensureNotificationChannels(context)
+            else if (channel.importance == NotificationManager.IMPORTANCE_NONE) return false
+        }
+        return true
     }
 
     @SuppressLint("MissingPermission")
@@ -296,12 +321,11 @@ object NewAppProxyManager {
         packageName: String,
         appLabel: String,
         bypassMode: Boolean,
-    ) {
-        if (!canPostNotifications(context)) {
+    ): Boolean {
+        if (!canPostNotifications(context, CHANNEL_ASK)) {
             Logs.d("[NewAppDetect] Skip ask notification for $packageName: notifications disabled")
-            return
+            return false
         }
-        ensureNotificationChannels(context)
 
         val title = if (bypassMode) {
             context.getString(R.string.new_app_detected_china_title, appLabel)
@@ -361,6 +385,7 @@ object NewAppProxyManager {
             )
 
         NotificationManagerCompat.from(context).notify(notificationId, builder.build())
+        return true
     }
 
     @SuppressLint("MissingPermission")
@@ -371,11 +396,10 @@ object NewAppProxyManager {
         appLabel: String,
         bypassMode: Boolean,
     ) {
-        if (!canPostNotifications(context)) {
-            Logs.d("[NewAppDetect] Skip ask notification for $packageName: notifications disabled")
+        if (!canPostNotifications(context, CHANNEL_INFO)) {
+            Logs.d("[NewAppDetect] Skip info notification for $packageName: notifications disabled")
             return
         }
-        ensureNotificationChannels(context)
 
         val title = if (bypassMode) {
             context.getString(R.string.new_app_auto_added_bypass_title, appLabel)

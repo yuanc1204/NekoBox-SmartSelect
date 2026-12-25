@@ -184,8 +184,9 @@ object AppRegionClassifier {
         "com.cainiao.",
     )
 
+    private const val PLAY_STORE = "com.android.vending"
     private val OVERSEAS_STORES = setOf(
-        "com.android.vending",
+        PLAY_STORE,
         "com.aurora.store",
         "org.fdroid.fdroid",
         "com.apkpure.aegon",
@@ -259,26 +260,44 @@ object AppRegionClassifier {
         return CHINA_PREFIXES.any { packageName.startsWith(it) }
     }
 
-    fun classify(input: AppSignalInput): ClassificationResult {
-        val pkg = input.packageName.trim()
-        if (isKnownOverseasPackage(pkg, input.assetOverseasPackages)) {
+    fun classify(input: AppSignalInput): ClassificationResult = classify(
+        input.packageName.trim(),
+        input.assetOverseasPackages,
+        { listOfNotNull(input.installerPackage) + input.installerCandidates },
+        { input.hasChinaSdk },
+    )
+
+    internal fun classify(
+        pkg: String,
+        assetPackages: Set<String>,
+        installSources: () -> List<String>,
+        scanChinaSdk: () -> Boolean,
+        deferUnknownSource: Boolean = false,
+    ): ClassificationResult {
+        if (isKnownOverseasPackage(pkg, assetPackages)) {
             return ClassificationResult(AppRegion.OVERSEAS, ClassificationReason.OVERSEAS_RULE)
         }
         if (isKnownChinaPackage(pkg)) {
             return ClassificationResult(AppRegion.CHINA, ClassificationReason.CHINA_RULE)
         }
-        if (input.hasChinaSdk) {
-            return ClassificationResult(AppRegion.CHINA, ClassificationReason.CHINA_SDK)
-        }
-        val installers = buildList {
-            input.installerPackage?.takeIf { it.isNotBlank() }?.let { add(it) }
-            input.installerCandidates.forEach { if (it.isNotBlank()) add(it) }
-        }
-        if (installers.any { it in OVERSEAS_STORES }) {
+        val installers = installSources()
+        // Play often supplies several split APKs. Explicit package rules still win.
+        if (PLAY_STORE in installers) {
             return ClassificationResult(AppRegion.OVERSEAS, ClassificationReason.OVERSEAS_STORE)
         }
-        if (installers.any { it in CHINA_STORES }) {
+        val overseas = installers.any { it in OVERSEAS_STORES }
+        if (!overseas && installers.any { it in CHINA_STORES }) {
             return ClassificationResult(AppRegion.CHINA, ClassificationReason.CHINA_STORE)
+        }
+        // While waiting for installer metadata, avoid scanning the same APK on each retry.
+        if (!overseas && deferUnknownSource) {
+            return ClassificationResult(AppRegion.UNKNOWN, ClassificationReason.UNKNOWN)
+        }
+        if (scanChinaSdk()) {
+            return ClassificationResult(AppRegion.CHINA, ClassificationReason.CHINA_SDK)
+        }
+        if (overseas) {
+            return ClassificationResult(AppRegion.OVERSEAS, ClassificationReason.OVERSEAS_STORE)
         }
         return ClassificationResult(AppRegion.UNKNOWN, ClassificationReason.UNKNOWN)
     }
@@ -342,47 +361,40 @@ object AppRegionClassifier {
     }
 
     fun classifyInstalledApp(context: Context, packageName: String): ClassificationResult? {
+        return try {
+            classifyForDetection(context, packageName)
+        } catch (_: PackageManager.NameNotFoundException) {
+            null
+        }
+    }
+
+    // A package missing just after installation is retryable, unlike a filtered package.
+    internal fun classifyForDetection(
+        context: Context,
+        packageName: String,
+        deferUnknownSource: Boolean = false,
+    ): ClassificationResult? {
         if (packageName.isBlank() || packageName == context.packageName) return null
         val pm = context.packageManager
-        val pkgInfo = try {
-            @Suppress("DEPRECATION")
-            pm.getPackageInfo(packageName, PackageManager.GET_PERMISSIONS)
-        } catch (_: PackageManager.NameNotFoundException) {
-            return null
-        }
+        @Suppress("DEPRECATION")
+        val pkgInfo = pm.getPackageInfo(packageName, PackageManager.GET_PERMISSIONS)
 
         val hasInternet = pkgInfo.requestedPermissions?.contains(Manifest.permission.INTERNET) == true
         if (!hasInternet) return null
 
-        val appInfo = pkgInfo.applicationInfo ?: return null
+        val appInfo = pkgInfo.applicationInfo ?: throw PackageManager.NameNotFoundException(packageName)
         val isSystem = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0 ||
             (appInfo.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0
         if (isSystem && pm.getLaunchIntentForPackage(packageName) == null) {
             return null
         }
 
-        val assetPackages = loadAssetOverseasPackages(context)
-        if (isKnownOverseasPackage(packageName, assetPackages)) {
-            return ClassificationResult(AppRegion.OVERSEAS, ClassificationReason.OVERSEAS_RULE)
-        }
-        if (isKnownChinaPackage(packageName)) {
-            return ClassificationResult(AppRegion.CHINA, ClassificationReason.CHINA_RULE)
-        }
-
-        val installers = getInstallerPackages(pm, packageName)
-        if (installers.none { it in OVERSEAS_STORES } && installers.any { it in CHINA_STORES }) {
-            return ClassificationResult(AppRegion.CHINA, ClassificationReason.CHINA_STORE)
-        }
-
-        val hasChinaSdk = scanApkForChinaSdk(appInfo)
         return classify(
-            AppSignalInput(
-                packageName = packageName,
-                installerPackage = installers.firstOrNull(),
-                hasChinaSdk = hasChinaSdk,
-                assetOverseasPackages = assetPackages,
-                installerCandidates = installers,
-            )
+            packageName,
+            loadAssetOverseasPackages(context),
+            { getInstallerPackages(pm, packageName) },
+            { scanApkForChinaSdk(appInfo) },
+            deferUnknownSource,
         )
     }
 
@@ -399,7 +411,10 @@ object AppRegionClassifier {
                 @Suppress("DEPRECATION")
                 listOfNotNull(pm.getInstallerPackageName(packageName)).filter { it.isNotBlank() }
             }
-        }.getOrDefault(emptyList())
+        }.getOrElse {
+            if (it is PackageManager.NameNotFoundException) throw it
+            emptyList()
+        }
     }
 
     private fun scanApkForChinaSdk(appInfo: ApplicationInfo): Boolean {

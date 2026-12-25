@@ -51,7 +51,8 @@ class BaseService {
             when (intent.action) {
                 Intent.ACTION_SHUTDOWN -> service.persistStats()
                 Action.RELOAD -> service.reload()
-                Action.RELOAD_VPN -> service.reloadVpn()
+                // Only the running VPN owns the routing table. A dialog may be in another process.
+                Action.RELOAD_VPN -> if (service is VpnService && state.canStop) service.reloadVpn()
                 // Action.SWITCH_WAKE_LOCK -> runOnDefaultDispatcher { service.switchWakeLock() }
                 PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED -> {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
@@ -328,7 +329,7 @@ class BaseService {
                 data.notification?.postNotificationWakeLockStatus(false)
             }
 
-            NewAppProxyManager.syncInstalledPackages(this@Interface as Context)
+            NewAppProxyManager.syncInstalledPackages(this@Interface as Context, onConnect = true)
         }
 
         fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {

@@ -10,7 +10,6 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import io.nekohasekai.sagernet.R
 import io.nekohasekai.sagernet.bg.NewAppProxyManager
 import io.nekohasekai.sagernet.database.DataStore
-import io.nekohasekai.sagernet.utils.AppRegionClassifier
 
 class NewAppConfirmActivity : ThemedActivity() {
 
@@ -66,8 +65,7 @@ class NewAppConfirmActivity : ThemedActivity() {
             .setTitle(title)
             .setView(container)
             .setPositiveButton(R.string.new_app_action_approve) { _, _ ->
-                DataStore.individual =
-                    AppRegionClassifier.addPackageToIndividual(DataStore.individual, packageName)
+                NewAppProxyManager.setSelected(packageName, true)
                 val toastText = if (autoCheck.isChecked) {
                     DataStore.newAppDetectMode = NewAppProxyManager.MODE_AUTO
                     getString(R.string.new_app_toast_added_and_auto, appLabel)

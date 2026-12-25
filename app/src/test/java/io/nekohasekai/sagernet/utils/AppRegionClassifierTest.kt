@@ -103,6 +103,30 @@ class AppRegionClassifierTest {
     }
 
     @Test
+    fun playSkipsApkScanEvenBehindSystemInstaller() {
+        for (sources in listOf(
+            listOf("com.android.vending"),
+            listOf("com.miui.packageinstaller", "com.android.vending"),
+        )) {
+            val result = AppRegionClassifier.classify(
+                "com.example.notes", emptySet(), { sources }, { error("APK scan on Play path") }
+            )
+            assertEquals(AppRegion.OVERSEAS, result.region)
+            assertEquals(ClassificationReason.OVERSEAS_STORE, result.reason)
+        }
+    }
+
+    @Test
+    fun playStillRespectsExplicitRulesAndOtherStoresStillCheckSdk() {
+        fun fromStore(pkg: String, store: String) =
+            AppRegionClassifier.classify(AppSignalInput(pkg, store, hasChinaSdk = true))
+
+        assertEquals(AppRegion.OVERSEAS, fromStore("com.example.notes", "com.android.vending").region)
+        assertEquals(ClassificationReason.CHINA_RULE, fromStore("com.tencent.mm", "com.android.vending").reason)
+        assertEquals(ClassificationReason.CHINA_SDK, fromStore("com.example.notes", "com.aurora.store").reason)
+    }
+
+    @Test
     fun chinaSdkEntryMarkersAvoidCommonFalsePositives() {
         assertFalse(AppRegionClassifier.matchesChinaSdkEntry("assets/heatmap.json"))
         assertFalse(AppRegionClassifier.matchesChinaSdkEntry("lib/arm64-v8a/libttf.so"))

@@ -8,7 +8,6 @@ import androidx.core.app.NotificationManagerCompat
 import io.nekohasekai.sagernet.R
 import io.nekohasekai.sagernet.database.DataStore
 import io.nekohasekai.sagernet.ktx.runOnMainDispatcher
-import io.nekohasekai.sagernet.utils.AppRegionClassifier
 
 class NewAppActionReceiver : BroadcastReceiver() {
 
@@ -21,8 +20,7 @@ class NewAppActionReceiver : BroadcastReceiver() {
         val toastMessage = when (action) {
             NewAppProxyManager.ACTION_APPROVE -> {
                 if (packageName.isNotEmpty()) {
-                    DataStore.individual =
-                        AppRegionClassifier.addPackageToIndividual(DataStore.individual, packageName)
+                    NewAppProxyManager.setSelected(packageName, true)
                     NewAppProxyManager.reloadVpnIfRunning()
                 }
                 val label = resolveLabel(appCtx, packageName)
@@ -31,8 +29,7 @@ class NewAppActionReceiver : BroadcastReceiver() {
 
             NewAppProxyManager.ACTION_APPROVE_AND_AUTO -> {
                 if (packageName.isNotEmpty()) {
-                    DataStore.individual =
-                        AppRegionClassifier.addPackageToIndividual(DataStore.individual, packageName)
+                    NewAppProxyManager.setSelected(packageName, true)
                 }
                 DataStore.newAppDetectMode = NewAppProxyManager.MODE_AUTO
                 NewAppProxyManager.reloadVpnIfRunning()
@@ -47,10 +44,7 @@ class NewAppActionReceiver : BroadcastReceiver() {
 
             NewAppProxyManager.ACTION_REVERT -> {
                 if (packageName.isNotEmpty()) {
-                    DataStore.individual = AppRegionClassifier.removePackageFromIndividual(
-                        DataStore.individual,
-                        packageName,
-                    )
+                    NewAppProxyManager.setSelected(packageName, false)
                     NewAppProxyManager.reloadVpnIfRunning()
                 }
                 val label = resolveLabel(appCtx, packageName)
