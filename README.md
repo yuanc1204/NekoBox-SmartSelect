@@ -1,8 +1,8 @@
 # NekoBox-SmartSelect
 
-[下载 1.4.3 APK（arm64-v8a）](https://github.com/yuanc1204/NekoBox-SmartSelect/releases/download/v1.4.3/NekoBox-1.4.3-AutoDetect-arm64-v8a.apk) · [查看发布说明](https://github.com/yuanc1204/NekoBox-SmartSelect/releases/tag/v1.4.3)
+[下载 1.4.3 APK（arm64-v8a）](https://github.com/yuanc1204/NekoBox-SmartSelect/releases/download/v1.4.3/NekoBox-S-1.4.3-arm64-v8a.apk) · [查看发布说明](https://github.com/yuanc1204/NekoBox-SmartSelect/releases/tag/v1.4.3)
 
-基于 [MatsuriDayo/NekoBoxForAndroid](https://github.com/MatsuriDayo/NekoBoxForAndroid) v1.4.2 的个人定制版，支持在分应用代理中一键勾选需要代理的应用。安装后桌面名称为 **NekoBox Auto**，包名为 `moe.nb4a.autodetect`，可与官方版共存。
+基于 [MatsuriDayo/NekoBoxForAndroid](https://github.com/MatsuriDayo/NekoBoxForAndroid) v1.4.2 的个人定制版，支持在分应用代理中一键勾选需要代理的应用。安装后桌面名称为 **NekoBox S**，包名为 `moe.nb4a.autodetect`，可与官方版共存。
 
 ## 新增的自动勾选规则
 
@@ -28,8 +28,8 @@
 
 1. 打开官方原版 **NekoBox**，打开 **左侧菜单**，进入 **「工具」→「备份」**。
 2. 勾选 **分组和配置**、**路由规则**、**设置**，点击导出，将生成的 `.json` 备份文件保存到手机本地。
-3. 直接安装本定制版 **NekoBox Auto**（与官方版共存，**无需卸载官方版**）。
-4. 打开 **NekoBox Auto**，打开 **左侧菜单**，进入 **「工具」→「备份」**，点击 **导入**，选择刚才导出的 `.json` 文件即可恢复全部节点、路由规则和分应用设置。
+3. 直接安装本定制版 **NekoBox S**（与官方版共存，**无需卸载官方版**）。
+4. 打开 **NekoBox S**，打开 **左侧菜单**，进入 **「工具」→「备份」**，点击 **导入**，选择刚才导出的 `.json` 文件即可恢复全部节点、路由规则和分应用设置。
 5. （可选）进入 **设置 → 路由设置 → 分应用代理** 检查导入后的列表。
 
 > 注意：Android 系统同一时间只能启用一个 VPN 连接，切换使用时请先断开另一个。
