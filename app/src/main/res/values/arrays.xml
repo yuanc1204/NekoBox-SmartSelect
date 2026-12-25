@@ -530,4 +530,16 @@
         <item>@string/sniff_override</item>
     </string-array>
 
+    <string-array name="new_app_detect_mode_entries">
+        <item>@string/new_app_detect_ask</item>
+        <item>@string/new_app_detect_auto</item>
+        <item>@string/new_app_detect_off</item>
+    </string-array>
+
+    <string-array name="new_app_detect_mode_values" translatable="false">
+        <item>ask</item>
+        <item>auto</item>
+        <item>off</item>
+    </string-array>
+
 </resources>

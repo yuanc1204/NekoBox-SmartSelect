@@ -21,6 +21,7 @@ import moe.matsuri.nb4a.ui.*
 class SettingsPreferenceFragment : PreferenceFragmentCompat() {
 
     private lateinit var isProxyApps: SwitchPreference
+    private lateinit var newAppDetectMode: SimpleMenuPreference
 
     private lateinit var globalCustomConfig: EditConfigPreference
 
@@ -122,6 +123,7 @@ class SettingsPreferenceFragment : PreferenceFragmentCompat() {
             if (newValue as Boolean) DataStore.dirty = true
             newValue
         }
+        newAppDetectMode = findPreference(Key.NEW_APP_DETECT_MODE)!!
 
         val profileTrafficStatistics =
             findPreference<SwitchPreference>(Key.PROFILE_TRAFFIC_STATISTICS)!!
@@ -175,6 +177,9 @@ class SettingsPreferenceFragment : PreferenceFragmentCompat() {
 
         if (::isProxyApps.isInitialized) {
             isProxyApps.isChecked = DataStore.proxyApps
+        }
+        if (::newAppDetectMode.isInitialized) {
+            newAppDetectMode.value = DataStore.newAppDetectMode
         }
         if (::globalCustomConfig.isInitialized) {
             globalCustomConfig.notifyChanged()

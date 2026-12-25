@@ -1,0 +1,391 @@
+package io.nekohasekai.sagernet.bg
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import io.nekohasekai.sagernet.R
+import io.nekohasekai.sagernet.SagerNet
+import io.nekohasekai.sagernet.database.DataStore
+import io.nekohasekai.sagernet.ktx.Logs
+import io.nekohasekai.sagernet.ktx.runOnIoDispatcher
+import io.nekohasekai.sagernet.ui.AppManagerActivity
+import io.nekohasekai.sagernet.utils.AppRegion
+import io.nekohasekai.sagernet.utils.AppRegionClassifier
+import io.nekohasekai.sagernet.utils.ClassificationReason
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.util.concurrent.atomic.AtomicLong
+
+object NewAppProxyManager {
+
+    const val MODE_ASK = "ask"
+    const val MODE_AUTO = "auto"
+    const val MODE_OFF = "off"
+
+    const val CHANNEL_ASK = "new-app-detect"
+    const val CHANNEL_INFO = "new-app-detect-info"
+
+    const val ACTION_APPROVE = "moe.nb4a.NEW_APP_APPROVE"
+    const val ACTION_APPROVE_AND_AUTO = "moe.nb4a.NEW_APP_APPROVE_AND_AUTO"
+    const val ACTION_DISABLE_ASK = "moe.nb4a.NEW_APP_DISABLE_ASK"
+    const val ACTION_REVERT = "moe.nb4a.NEW_APP_REVERT"
+
+    const val EXTRA_PACKAGE_NAME = "package_name"
+    const val EXTRA_NOTIFICATION_ID = "notification_id"
+
+    private const val SYNC_DEBOUNCE_MS = 3_000L
+    private val lastSyncMs = AtomicLong(0L)
+    private val stateMutex = Mutex()
+
+    fun ensureNotificationChannels(context: Context) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                ?: return
+            nm.createNotificationChannels(
+                listOf(
+                    NotificationChannel(
+                        CHANNEL_ASK,
+                        context.getString(R.string.new_app_detect_channel),
+                        NotificationManager.IMPORTANCE_HIGH,
+                    ),
+                    NotificationChannel(
+                        CHANNEL_INFO,
+                        context.getString(R.string.new_app_detect_info_channel),
+                        NotificationManager.IMPORTANCE_LOW,
+                    ),
+                )
+            )
+        }
+    }
+
+    fun registerPackageReceiver(context: Context): BroadcastReceiver {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context, intent: Intent) {
+                if (intent.getBooleanExtra(Intent.EXTRA_REPLACING, false)) {
+                    return
+                }
+                val pkg = intent.data?.schemeSpecificPart ?: return
+                val appCtx = ctx.applicationContext
+                when (intent.action) {
+                    Intent.ACTION_PACKAGE_ADDED -> runOnIoDispatcher {
+                        onPackageInstalled(appCtx, pkg)
+                    }
+
+                    Intent.ACTION_PACKAGE_REMOVED -> runOnIoDispatcher {
+                        onPackageRemoved(pkg)
+                    }
+                }
+            }
+        }
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_PACKAGE_ADDED)
+            addAction(Intent.ACTION_PACKAGE_REMOVED)
+            addDataScheme("package")
+        }
+        ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_EXPORTED)
+        return receiver
+    }
+
+    fun syncInstalledPackages(context: Context) {
+        val now = System.currentTimeMillis()
+        val prev = lastSyncMs.get()
+        if (now - prev < SYNC_DEBOUNCE_MS) return
+        if (!lastSyncMs.compareAndSet(prev, now)) return
+
+        val appCtx = context.applicationContext
+        runOnIoDispatcher {
+            val newPackages = stateMutex.withLock {
+                val installed = queryInternetPackages(appCtx)
+                val rawKnown = DataStore.newAppKnownPackages
+                if (rawKnown.isBlank()) {
+                    DataStore.newAppKnownPackages = installed.joinToString("\n")
+                    return@withLock emptyList()
+                }
+                val known = AppRegionClassifier.parsePackageSet(rawKnown)
+                val added = installed.filter { it !in known }
+                if (added.isNotEmpty()) {
+                    known.addAll(added)
+                    DataStore.newAppKnownPackages = known.joinToString("\n")
+                }
+                added
+            }
+            for (pkg in newPackages) {
+                evaluateAndNotify(appCtx, pkg)
+            }
+        }
+    }
+
+    suspend fun onPackageInstalled(context: Context, packageName: String) {
+        if (packageName.isBlank() || packageName == context.packageName) return
+        val shouldEvaluate = stateMutex.withLock {
+            val rawKnown = DataStore.newAppKnownPackages
+            val known = AppRegionClassifier.parsePackageSet(rawKnown)
+            if (packageName in known) {
+                false
+            } else {
+                known.add(packageName)
+                DataStore.newAppKnownPackages = known.joinToString("\n")
+                true
+            }
+        }
+        if (shouldEvaluate) {
+            evaluateAndNotify(context, packageName)
+        }
+    }
+
+    suspend fun onPackageRemoved(packageName: String) {
+        if (packageName.isBlank()) return
+        stateMutex.withLock {
+            val rawKnown = DataStore.newAppKnownPackages
+            if (rawKnown.isBlank()) return@withLock
+            val known = AppRegionClassifier.parsePackageSet(rawKnown)
+            if (known.remove(packageName)) {
+                DataStore.newAppKnownPackages = known.joinToString("\n")
+            }
+        }
+    }
+
+    private fun queryInternetPackages(context: Context): Set<String> {
+        val selfPkg = context.packageName
+        return runCatching {
+            @Suppress("DEPRECATION")
+            context.packageManager.getInstalledPackages(PackageManager.GET_PERMISSIONS)
+                .filter { pkgInfo ->
+                    pkgInfo.packageName != selfPkg &&
+                        pkgInfo.requestedPermissions?.contains(Manifest.permission.INTERNET) == true
+                }
+                .map { it.packageName }
+                .toCollection(LinkedHashSet())
+        }.getOrDefault(emptySet())
+    }
+
+    private fun evaluateAndNotify(context: Context, packageName: String) {
+        try {
+            if (!DataStore.proxyApps) return
+            val mode = DataStore.newAppDetectMode
+            if (mode == MODE_OFF) return
+            if (AppRegionClassifier.containsPackageInIndividual(DataStore.individual, packageName)) {
+                return
+            }
+
+            val result = AppRegionClassifier.classifyInstalledApp(context, packageName) ?: return
+            val bypassMode = DataStore.bypass
+            if (!AppRegionClassifier.shouldTriggerForMode(result.region, bypassMode)) return
+
+            val appLabel = loadAppLabel(context, packageName)
+            val reasonText = reasonLabel(context, result.reason)
+            val notificationId = notificationIdForPackage(packageName)
+
+            when (mode) {
+                MODE_AUTO -> {
+                    DataStore.individual =
+                        AppRegionClassifier.addPackageToIndividual(DataStore.individual, packageName)
+                    reloadVpnIfRunning()
+                    postAutoInfoNotification(
+                        context = context,
+                        notificationId = notificationId,
+                        packageName = packageName,
+                        appLabel = appLabel,
+                        bypassMode = bypassMode,
+                        reasonText = reasonText,
+                    )
+                }
+
+                else -> {
+                    postAskNotification(
+                        context = context,
+                        notificationId = notificationId,
+                        packageName = packageName,
+                        appLabel = appLabel,
+                        bypassMode = bypassMode,
+                        reasonText = reasonText,
+                    )
+                }
+            }
+        } catch (e: Exception) {
+            Logs.w(e)
+        }
+    }
+
+    fun notificationIdForPackage(packageName: String): Int {
+        return (packageName.hashCode() and 0x7fffffff) % 100000 + 10000
+    }
+
+    fun reloadVpnIfRunning() {
+        if (DataStore.serviceState.canStop || DataStore.baseService != null) {
+            SagerNet.reloadVpnService()
+        }
+    }
+
+    private fun canPostNotifications(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.POST_NOTIFICATIONS
+                ) != PackageManager.PERMISSION_GRANTED
+            ) {
+                return false
+            }
+        }
+        return NotificationManagerCompat.from(context).areNotificationsEnabled()
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun postAskNotification(
+        context: Context,
+        notificationId: Int,
+        packageName: String,
+        appLabel: String,
+        bypassMode: Boolean,
+        reasonText: String,
+    ) {
+        if (!canPostNotifications(context)) return
+        ensureNotificationChannels(context)
+
+        val title = if (bypassMode) {
+            context.getString(R.string.new_app_detected_china_title, appLabel)
+        } else {
+            context.getString(R.string.new_app_detected_overseas_title, appLabel)
+        }
+        val body = if (bypassMode) {
+            context.getString(R.string.new_app_detected_bypass_body, appLabel, reasonText)
+        } else {
+            context.getString(R.string.new_app_detected_proxy_body, appLabel, reasonText)
+        }
+
+        val builder = NotificationCompat.Builder(context, CHANNEL_ASK)
+            .setSmallIcon(R.drawable.ic_service_active)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .setContentIntent(createOpenAppManagerIntent(context, notificationId))
+            .addAction(
+                0,
+                context.getString(R.string.new_app_action_approve),
+                createActionPendingIntent(context, ACTION_APPROVE, packageName, notificationId, 1),
+            )
+            .addAction(
+                0,
+                context.getString(R.string.new_app_action_approve_auto),
+                createActionPendingIntent(
+                    context,
+                    ACTION_APPROVE_AND_AUTO,
+                    packageName,
+                    notificationId,
+                    2,
+                ),
+            )
+            .addAction(
+                0,
+                context.getString(R.string.new_app_action_disable),
+                createActionPendingIntent(
+                    context,
+                    ACTION_DISABLE_ASK,
+                    packageName,
+                    notificationId,
+                    3,
+                ),
+            )
+
+        NotificationManagerCompat.from(context).notify(notificationId, builder.build())
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun postAutoInfoNotification(
+        context: Context,
+        notificationId: Int,
+        packageName: String,
+        appLabel: String,
+        bypassMode: Boolean,
+        reasonText: String,
+    ) {
+        if (!canPostNotifications(context)) return
+        ensureNotificationChannels(context)
+
+        val title = if (bypassMode) {
+            context.getString(R.string.new_app_auto_added_bypass_title, appLabel)
+        } else {
+            context.getString(R.string.new_app_auto_added_proxy_title, appLabel)
+        }
+        val body = context.getString(R.string.new_app_auto_added_body, reasonText)
+
+        val builder = NotificationCompat.Builder(context, CHANNEL_INFO)
+            .setSmallIcon(R.drawable.ic_service_active)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setAutoCancel(true)
+            .setContentIntent(createOpenAppManagerIntent(context, notificationId))
+            .addAction(
+                0,
+                context.getString(R.string.new_app_action_revert),
+                createActionPendingIntent(context, ACTION_REVERT, packageName, notificationId, 4),
+            )
+
+        NotificationManagerCompat.from(context).notify(notificationId, builder.build())
+    }
+
+    private fun createOpenAppManagerIntent(context: Context, notificationId: Int): PendingIntent {
+        val intent = Intent(context, AppManagerActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        } else {
+            PendingIntent.FLAG_UPDATE_CURRENT
+        }
+        return PendingIntent.getActivity(context, notificationId, intent, flags)
+    }
+
+    private fun createActionPendingIntent(
+        context: Context,
+        action: String,
+        packageName: String,
+        notificationId: Int,
+        actionIndex: Int,
+    ): PendingIntent {
+        val intent = Intent(context, NewAppActionReceiver::class.java).apply {
+            this.action = action
+            putExtra(EXTRA_PACKAGE_NAME, packageName)
+            putExtra(EXTRA_NOTIFICATION_ID, notificationId)
+        }
+        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        } else {
+            PendingIntent.FLAG_UPDATE_CURRENT
+        }
+        val requestCode = notificationId * 10 + actionIndex
+        return PendingIntent.getBroadcast(context, requestCode, intent, flags)
+    }
+
+    private fun loadAppLabel(context: Context, packageName: String): String {
+        return runCatching {
+            val pm = context.packageManager
+            pm.getApplicationLabel(pm.getApplicationInfo(packageName, 0)).toString()
+        }.getOrDefault(packageName)
+    }
+
+    private fun reasonLabel(context: Context, reason: ClassificationReason): String {
+        return when (reason) {
+            ClassificationReason.OVERSEAS_RULE -> context.getString(R.string.new_app_reason_overseas_rule)
+            ClassificationReason.CHINA_RULE -> context.getString(R.string.new_app_reason_china_rule)
+            ClassificationReason.CHINA_SDK -> context.getString(R.string.new_app_reason_china_sdk)
+            ClassificationReason.OVERSEAS_STORE -> context.getString(R.string.new_app_reason_overseas_store)
+            ClassificationReason.CHINA_STORE -> context.getString(R.string.new_app_reason_china_store)
+            ClassificationReason.UNKNOWN -> context.getString(R.string.new_app_reason_unknown)
+        }
+    }
+}

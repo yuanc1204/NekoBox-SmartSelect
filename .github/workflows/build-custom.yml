@@ -1,0 +1,100 @@
+name: Build Custom NekoBox APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+jobs:
+  libcore:
+    name: Native Build (LibCore)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Golang Status
+        run: find buildScript libcore/*.sh | xargs cat | sha1sum > golang_status
+      - name: Libcore Status
+        run: git ls-files libcore | xargs cat | sha1sum > libcore_status
+      - name: LibCore Cache
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            app/libs/libcore.aar
+          key: ${{ hashFiles('.github/workflows/build-custom.yml', 'golang_status', 'libcore_status') }}
+      - name: Install Golang
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/setup-go@v5
+        with:
+          go-version: ^1.25
+      - name: Native Build
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: ./run lib core
+
+  build:
+    name: Test & Build Signed OSS arm64 APK
+    runs-on: ubuntu-latest
+    needs:
+      - libcore
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Golang Status
+        run: find buildScript libcore/*.sh | xargs cat | sha1sum > golang_status
+      - name: Libcore Status
+        run: git ls-files libcore | xargs cat | sha1sum > libcore_status
+      - name: LibCore Cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            app/libs/libcore.aar
+          key: ${{ hashFiles('.github/workflows/build-custom.yml', 'golang_status', 'libcore_status') }}
+      - name: Gradle cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.gradle
+          key: gradle-oss-${{ hashFiles('**/*.gradle.kts', 'gradle/wrapper/gradle-wrapper.properties') }}
+      - name: Configure local properties and signing keystore
+        env:
+          SIGNING_KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
+          ALIAS_NAME: ${{ secrets.ALIAS_NAME }}
+          ALIAS_PASS: ${{ secrets.ALIAS_PASS }}
+        run: |
+          echo "sdk.dir=${ANDROID_HOME}" > local.properties
+          echo "ndk.dir=${ANDROID_HOME}/ndk/25.0.8775105" >> local.properties
+          echo "KEYSTORE_PASS=${KEYSTORE_PASS}" >> local.properties
+          echo "ALIAS_NAME=${ALIAS_NAME}" >> local.properties
+          echo "ALIAS_PASS=${ALIAS_PASS}" >> local.properties
+          echo "${SIGNING_KEYSTORE_BASE64}" | base64 -d > release.keystore
+      - name: Download route assets
+        env:
+          BUILD_PLUGIN: none
+        run: ./run init action gradle
+      - name: Run unit tests
+        run: ./gradlew app:testOssDebugUnitTest --stacktrace
+      - name: Build release APK
+        env:
+          BUILD_PLUGIN: none
+        run: ./gradlew app:assembleOssRelease --stacktrace
+      - name: Verify arm64-v8a APK
+        run: |
+          APK=$(find app/build/outputs/apk -name '*arm64-v8a*.apk' | head -n 1)
+          echo "Found APK: $APK"
+          test -s "$APK"
+          unzip -l "$APK" | grep "lib/arm64-v8a/libgojni.so"
+          "${ANDROID_HOME}/build-tools/35.0.1/apksigner" verify --verbose "$APK"
+          mkdir -p dist
+          cp "$APK" dist/NekoBox-1.4.2-AutoDetect-arm64-v8a.apk
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: NekoBox-AutoDetect-arm64-v8a
+          path: dist/NekoBox-1.4.2-AutoDetect-arm64-v8a.apk

@@ -38,6 +38,7 @@ import io.nekohasekai.sagernet.ktx.app
 import io.nekohasekai.sagernet.ktx.crossFadeFrom
 import io.nekohasekai.sagernet.ktx.onMainDispatcher
 import io.nekohasekai.sagernet.ktx.runOnDefaultDispatcher
+import io.nekohasekai.sagernet.utils.AppRegionClassifier
 import io.nekohasekai.sagernet.utils.PackageCache
 import io.nekohasekai.sagernet.widget.ListListener
 import kotlinx.coroutines.Dispatchers
@@ -344,8 +345,9 @@ class AppManagerActivity : ThemedActivity() {
                     proxiedUids.clear()
                     for (app in cachedApps) {
                         val needProxy =
-                            needProxyAppsList.contains(app.key) || (app.value.applicationInfo?.uid
-                                ?: 0) == 1000
+                            needProxyAppsList.contains(app.key) ||
+                                AppRegionClassifier.isKnownOverseasPackage(app.key) ||
+                                (app.value.applicationInfo?.uid ?: 0) == 1000
                         if (needProxy) {
                             if (!bypass) {
                                 app.value.applicationInfo?.apply {

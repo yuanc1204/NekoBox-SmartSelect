@@ -1,6 +1,7 @@
 package io.nekohasekai.sagernet.bg
 
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -50,6 +51,7 @@ class BaseService {
             when (intent.action) {
                 Intent.ACTION_SHUTDOWN -> service.persistStats()
                 Action.RELOAD -> service.reload()
+                Action.RELOAD_VPN -> service.reloadVpn()
                 // Action.SWITCH_WAKE_LOCK -> runOnDefaultDispatcher { service.switchWakeLock() }
                 PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED -> {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
@@ -77,6 +79,7 @@ class BaseService {
             }
         }
         var closeReceiverRegistered = false
+        var packageReceiver: BroadcastReceiver? = null
 
         val binder = Binder(this)
         var connectingJob: Job? = null
@@ -200,6 +203,19 @@ class BaseService {
             }
         }
 
+        fun reloadVpn() {
+            if (DataStore.selectedProxy == 0L) {
+                stopRunner(false, (this as Context).getString(R.string.profile_empty))
+                return
+            }
+            val s = data.state
+            when {
+                s == State.Stopped -> startRunner()
+                s.canStop -> stopRunner(true)
+                else -> Logs.w("Illegal state $s when invoking reloadVpn")
+            }
+        }
+
         fun canReloadSelector(): Boolean {
             if ((data.proxy?.config?.selectorGroupId ?: -1L) < 0) return false
             val ent = SagerDatabase.proxyDao.getById(DataStore.selectedProxy) ?: return false
@@ -252,6 +268,10 @@ class BaseService {
                     if (data.closeReceiverRegistered) {
                         unregisterReceiver(data.receiver)
                         data.closeReceiverRegistered = false
+                    }
+                    data.packageReceiver?.let {
+                        runCatching { unregisterReceiver(it) }
+                        data.packageReceiver = null
                     }
                     data.proxy = null
                 }
@@ -307,6 +327,8 @@ class BaseService {
             } else {
                 data.notification?.postNotificationWakeLockStatus(false)
             }
+
+            NewAppProxyManager.syncInstalledPackages(this@Interface as Context)
         }
 
         fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -328,6 +350,7 @@ class BaseService {
             if (!data.closeReceiverRegistered) {
                 val filter = IntentFilter().apply {
                     addAction(Action.RELOAD)
+                    addAction(Action.RELOAD_VPN)
                     addAction(Intent.ACTION_SHUTDOWN)
                     addAction(Action.CLOSE)
                     // addAction(Action.SWITCH_WAKE_LOCK)
@@ -353,6 +376,9 @@ class BaseService {
                     )
                 }
                 data.closeReceiverRegistered = true
+            }
+            if (data.packageReceiver == null) {
+                data.packageReceiver = NewAppProxyManager.registerPackageReceiver(this)
             }
 
             data.changeState(State.Connecting)

@@ -17,6 +17,7 @@ import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
 import androidx.core.content.getSystemService
 import go.Seq
+import io.nekohasekai.sagernet.bg.NewAppProxyManager
 import io.nekohasekai.sagernet.bg.SagerConnection
 import io.nekohasekai.sagernet.database.DataStore
 import io.nekohasekai.sagernet.ktx.Logs
@@ -187,6 +188,7 @@ class SagerNet : Application(),
                         )
                     )
                 )
+                NewAppProxyManager.ensureNotificationChannels(application)
             }
         }
 
@@ -196,6 +198,9 @@ class SagerNet : Application(),
 
         fun reloadService() =
             application.sendBroadcast(Intent(Action.RELOAD).setPackage(application.packageName))
+
+        fun reloadVpnService() =
+            application.sendBroadcast(Intent(Action.RELOAD_VPN).setPackage(application.packageName))
 
         fun stopService() =
             application.sendBroadcast(Intent(Action.CLOSE).setPackage(application.packageName))
