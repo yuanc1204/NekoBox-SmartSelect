@@ -1,6 +1,7 @@
 package io.nekohasekai.sagernet.ui
 
 import android.annotation.SuppressLint
+import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
@@ -51,6 +52,24 @@ class AppManagerActivity : ThemedActivity() {
         @SuppressLint("StaticFieldLeak")
         private var instance: AppManagerActivity? = null
         private const val SWITCH = "switch"
+        const val EXTRA_AUTO_SELECT = "auto_select"
+
+        fun showAutoSelectDialog(context: Context) {
+            MaterialAlertDialogBuilder(context)
+                .setTitle(R.string.auto_select_proxy_apps)
+                .setMessage(R.string.auto_select_proxy_apps_message)
+                .setPositiveButton(R.string.yes) { _, _ ->
+                    context.startActivity(
+                        Intent(context, AppManagerActivity::class.java)
+                            .putExtra(EXTRA_AUTO_SELECT, true)
+                    )
+                }
+                .setNeutralButton(R.string.proxied_apps) { _, _ ->
+                    context.startActivity(Intent(context, AppManagerActivity::class.java))
+                }
+                .setNegativeButton(R.string.no, null)
+                .show()
+        }
     }
 
     private class ProxiedApp(
@@ -278,7 +297,12 @@ class AppManagerActivity : ThemedActivity() {
         }
 
         instance = this
-        loadApps()
+        val autoSelectOnStart = savedInstanceState == null &&
+            intent.getBooleanExtra(EXTRA_AUTO_SELECT, false)
+        if (autoSelectOnStart) {
+            intent.removeExtra(EXTRA_AUTO_SELECT)
+        }
+        loadApps(autoSelect = autoSelectOnStart)
     }
 
     private var sysApps = true

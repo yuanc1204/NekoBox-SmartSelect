@@ -18,6 +18,12 @@
             android:title="@string/menu_route" />
 
         <item
+            android:id="@+id/nav_auto_select_proxy_apps"
+            android:checkable="false"
+            android:icon="@drawable/ic_navigation_apps"
+            android:title="@string/auto_select_proxy_apps" />
+
+        <item
             android:id="@+id/nav_settings"
             android:icon="@drawable/ic_action_settings"
             android:title="@string/settings" />
