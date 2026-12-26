@@ -2,6 +2,15 @@ name: Build Custom NekoBox APK
 
 on:
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Optional GitHub release tag to update (e.g. v1.4.3)"
+        required: false
+        default: ""
+      artifact_run_id:
+        description: "Optional existing run ID to reuse NekoBox-S-arm64-v8a artifact"
+        required: false
+        default: ""
   push:
     branches:
       - main
@@ -9,6 +18,7 @@ on:
 jobs:
   libcore:
     name: Native Build (LibCore)
+    if: github.event_name != 'workflow_dispatch' || github.event.inputs.artifact_run_id == ''
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -35,6 +45,7 @@ jobs:
 
   build:
     name: Test & Build Signed OSS arm64 APK
+    if: github.event_name != 'workflow_dispatch' || github.event.inputs.artifact_run_id == ''
     runs-on: ubuntu-latest
     needs:
       - libcore
@@ -99,3 +110,41 @@ jobs:
         with:
           name: NekoBox-S-arm64-v8a
           path: dist/*.apk
+
+  publish:
+    name: Update GitHub Release
+    if: always() && github.event_name == 'workflow_dispatch' && github.event.inputs.release_tag != '' && (needs.build.result == 'success' || (needs.build.result == 'skipped' && github.event.inputs.artifact_run_id != ''))
+    runs-on: ubuntu-latest
+    needs:
+      - build
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Download APK from current run
+        if: github.event.inputs.artifact_run_id == ''
+        uses: actions/download-artifact@v4
+        with:
+          name: NekoBox-S-arm64-v8a
+          path: dist
+      - name: Download APK from specified run
+        if: github.event.inputs.artifact_run_id != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p dist
+          gh run download "${{ github.event.inputs.artifact_run_id }}" -R "${{ github.repository }}" -n NekoBox-S-arm64-v8a -D dist
+      - name: Replace release APK and title
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.inputs.release_tag }}
+        run: |
+          ls -lh dist/
+          APK=$(find dist -name '*.apk' | head -n 1)
+          test -s "$APK"
+          EXISTING_APKS=$(gh release view "$TAG" -R "${{ github.repository }}" --json assets --jq '.assets[].name | select(endswith(".apk"))')
+          for asset in $EXISTING_APKS; do
+            gh release delete-asset "$TAG" "$asset" -R "${{ github.repository }}" --yes
+          done
+          gh release upload "$TAG" "$APK" -R "${{ github.repository }}" --clobber
+          gh release edit "$TAG" -R "${{ github.repository }}" --title "NekoBox S ${TAG#v}"
