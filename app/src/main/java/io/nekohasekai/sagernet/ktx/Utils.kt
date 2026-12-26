@@ -2,8 +2,6 @@
 
 package io.nekohasekai.sagernet.ktx
 
-import android.animation.Animator
-import android.animation.AnimatorListenerAdapter
 import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
 import android.content.BroadcastReceiver
@@ -201,17 +199,26 @@ val shortAnimTime by lazy {
 }
 
 fun View.crossFadeFrom(other: View) {
+    animate().cancel()
+    other.animate().cancel()
     clearAnimation()
     other.clearAnimation()
-    if (isVisible && other.isGone) return
-    alpha = 0F
-    visibility = View.VISIBLE
-    animate().alpha(1F).duration = shortAnimTime
-    other.animate().alpha(0F).setListener(object : AnimatorListenerAdapter() {
-        override fun onAnimationEnd(animation: Animator) {
+    if (isVisible && other.isGone) {
+        alpha = 1F
+        return
+    }
+    if (!isVisible) {
+        alpha = 0F
+        visibility = View.VISIBLE
+    }
+    animate().setListener(null).alpha(1F).setDuration(shortAnimTime).start()
+    if (other.isGone) {
+        other.alpha = 0F
+    } else {
+        other.animate().setListener(null).alpha(0F).setDuration(shortAnimTime).withEndAction {
             other.visibility = View.GONE
-        }
-    }).duration = shortAnimTime
+        }.start()
+    }
 }
 
 
