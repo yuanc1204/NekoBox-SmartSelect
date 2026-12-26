@@ -2,7 +2,7 @@
 
 [下载 1.4.3 APK（arm64-v8a）](https://github.com/yuanc1204/NekoBox-SmartSelect/releases/download/v1.4.3/NekoBox-S-1.4.3-arm64-v8a.apk) · [查看发布说明](https://github.com/yuanc1204/NekoBox-SmartSelect/releases/tag/v1.4.3)
 
-基于 [MatsuriDayo/NekoBoxForAndroid](https://github.com/MatsuriDayo/NekoBoxForAndroid) v1.4.2 的个人定制版，支持在分应用代理中一键勾选需要代理的应用。安装后桌面名称为 **NekoBox S**，包名为 `moe.nb4a.autodetect`，可与官方版共存。
+基于 [MatsuriDayo/NekoBoxForAndroid](https://github.com/MatsuriDayo/NekoBoxForAndroid) v1.4.2 的个人定制版，支持在主界面右上角图标或左侧菜单一键自动勾选需要代理的应用。安装后桌面名称为 **NekoBox S**，包名为 `moe.nb4a.autodetect`，可与官方版共存。
 
 ## 新增的自动勾选规则
 
